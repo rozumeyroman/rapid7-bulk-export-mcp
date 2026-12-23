@@ -26,6 +26,12 @@ VALID_PRIORITIES = ("UNSPECIFIED", "LOW", "MEDIUM", "HIGH", "CRITICAL")
 # enum ("MANUAL") is stale — "MANUAL" is rejected with 400.
 VALID_SOURCES = ("ALERT", "HUNT", "USER", "AUTOMATION")
 VALID_SORT_DIRECTIONS = ("ASC", "DESC")
+# Statuses settable through set_investigation_status. CLOSED is left to
+# close_investigation, which requires a disposition and previews the close.
+SETTABLE_STATUSES = ("OPEN", "INVESTIGATING", "WAITING")
+# updateInvestigation (PATCH) and createInvestigation accept a narrower status
+# set than the per-field status endpoint: no WAITING.
+PATCHABLE_STATUSES = ("OPEN", "INVESTIGATING", "CLOSED")
 
 # Sortable fields, per the v2 spec — identical for listInvestigations' `sort`
 # query param and searchInvestigations' `sort` body entries.
@@ -424,5 +430,174 @@ def list_investigation_product_alerts(config: Dict[str, str], investigation_id: 
         config["idr_base"],
         f"{_INVESTIGATIONS_PATH}/{investigation_id}/rapid7-product-alerts",
         config["api_key"],
+        accept_version=INVESTIGATIONS_ACCEPT_VERSION,
+    )
+
+
+def _check(value: str, allowed: tuple, name: str) -> None:
+    if value not in allowed:
+        raise ValueError(f"Invalid {name}: {value}. Valid values are: {', '.join(allowed)}")
+
+
+def set_investigation_status(config: Dict[str, str], investigation_id: str, status: str) -> Dict[str, Any]:
+    """Set an investigation's status to OPEN, INVESTIGATING or WAITING.
+
+    OPEN on a closed investigation reopens it. CLOSED is refused here: use
+    close_investigation, which sends the disposition the API requires.
+
+    Raises:
+        ValueError: If status is not one of SETTABLE_STATUSES.
+    """
+    _check(status, SETTABLE_STATUSES, "status")
+    return send_idr_request(
+        "PUT",
+        config["idr_base"],
+        f"{_INVESTIGATIONS_PATH}/{investigation_id}/status/{status}",
+        config["api_key"],
+        accept_version=INVESTIGATIONS_ACCEPT_VERSION,
+    )
+
+
+def set_investigation_priority(config: Dict[str, str], investigation_id: str, priority: str) -> Dict[str, Any]:
+    """Set an investigation's priority (one of VALID_PRIORITIES)."""
+    _check(priority, VALID_PRIORITIES, "priority")
+    return send_idr_request(
+        "PUT",
+        config["idr_base"],
+        f"{_INVESTIGATIONS_PATH}/{investigation_id}/priority/{priority}",
+        config["api_key"],
+        accept_version=INVESTIGATIONS_ACCEPT_VERSION,
+    )
+
+
+def set_investigation_disposition(config: Dict[str, str], investigation_id: str, disposition: str) -> Dict[str, Any]:
+    """Set an investigation's disposition without changing its status."""
+    _check(disposition, VALID_DISPOSITIONS, "disposition")
+    return send_idr_request(
+        "PUT",
+        config["idr_base"],
+        f"{_INVESTIGATIONS_PATH}/{investigation_id}/disposition/{disposition}",
+        config["api_key"],
+        accept_version=INVESTIGATIONS_ACCEPT_VERSION,
+    )
+
+
+def investigation_fields(
+    title: Optional[str] = None,
+    status: Optional[str] = None,
+    priority: Optional[str] = None,
+    disposition: Optional[str] = None,
+    assignee_email: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Validate investigation fields and build the request body shared by PATCH and create.
+
+    None fields are left out. Status may be OPEN, INVESTIGATING or CLOSED
+    (these endpoints have no WAITING); CLOSED requires a disposition.
+
+    Raises:
+        ValueError: If a value is invalid.
+    """
+    body: Dict[str, Any] = {}
+    if title is not None:
+        if not title.strip():
+            raise ValueError("Title cannot be empty.")
+        body["title"] = title
+    if status is not None:
+        _check(status, PATCHABLE_STATUSES, "status")
+        body["status"] = status
+    if priority is not None:
+        _check(priority, VALID_PRIORITIES, "priority")
+        body["priority"] = priority
+    if disposition is not None:
+        _check(disposition, VALID_DISPOSITIONS, "disposition")
+        body["disposition"] = disposition
+    if assignee_email is not None:
+        if not assignee_email.strip():
+            raise ValueError("Assignee email cannot be empty.")
+        body["assignee"] = {"email": assignee_email}
+    if body.get("status") == "CLOSED" and "disposition" not in body:
+        raise ValueError("Closing an investigation requires a disposition.")
+    return body
+
+
+def update_investigation(config: Dict[str, str], investigation_id: str, **fields: Optional[str]) -> Dict[str, Any]:
+    """Update several fields of one investigation in a single call (PATCH).
+
+    Keyword fields: title, status, priority, disposition, assignee_email (see
+    investigation_fields). Omitted fields are left unchanged.
+
+    Raises:
+        ValueError: If no field is given or a value is invalid.
+    """
+    body = investigation_fields(**fields)
+    if not body:
+        raise ValueError("Nothing to update: give at least one field.")
+    return send_idr_request(
+        "PATCH",
+        config["idr_base"],
+        f"{_INVESTIGATIONS_PATH}/{investigation_id}",
+        config["api_key"],
+        json_body=body,
+        accept_version=INVESTIGATIONS_ACCEPT_VERSION,
+    )
+
+
+def create_investigation(
+    config: Dict[str, str],
+    title: str,
+    alert_cluster_rrns: Optional[List[str]] = None,
+    **fields: Optional[str],
+) -> Dict[str, Any]:
+    """Create an investigation manually, optionally linked to AI SOC alert clusters.
+
+    Keyword fields: status, priority, disposition, assignee_email. Per the
+    spec this needs a *user* API key; an organization key may be refused.
+    With alert_cluster_rrns the aisoc-clusters create endpoint is used; a 207
+    response means some clusters already belong to another investigation.
+
+    Raises:
+        ValueError: If title is missing or a value is invalid.
+    """
+    if not title or not title.strip():
+        raise ValueError("Title cannot be empty.")
+    body = investigation_fields(title=title, **fields)
+    path = _INVESTIGATIONS_PATH
+    if alert_cluster_rrns:
+        body["alert_cluster_rrns"] = list(alert_cluster_rrns)
+        path = f"{_INVESTIGATIONS_PATH}/aisoc-clusters"
+    return send_idr_request(
+        "POST",
+        config["idr_base"],
+        path,
+        config["api_key"],
+        json_body=body,
+        accept_version=INVESTIGATIONS_ACCEPT_VERSION,
+    )
+
+
+def change_investigation_aisoc_clusters(
+    config: Dict[str, str], investigation_rrn: str, cluster_rrns: List[str], action: str
+) -> Dict[str, Any]:
+    """Add or remove AI SOC alert clusters on an existing investigation.
+
+    Args:
+        investigation_rrn: The investigation RRN (the endpoint takes an RRN,
+            not a short id).
+        cluster_rrns: Alert cluster RRNs.
+        action: "add" (POST) or "remove" (DELETE).
+
+    Returns:
+        {} on 204. On add, a 207 body lists clusters already associated with
+        a different investigation, which were not added.
+    """
+    _check(action, ("add", "remove"), "action")
+    if not cluster_rrns:
+        raise ValueError("Give at least one alert cluster RRN.")
+    return send_idr_request(
+        "POST" if action == "add" else "DELETE",
+        config["idr_base"],
+        f"{_INVESTIGATIONS_PATH}/{investigation_rrn}/aisoc-clusters",
+        config["api_key"],
+        json_body=list(cluster_rrns),
         accept_version=INVESTIGATIONS_ACCEPT_VERSION,
     )

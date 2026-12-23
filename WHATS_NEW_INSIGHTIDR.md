@@ -36,7 +36,7 @@ src/config.py: load_config() → idr_base (regional base URL), shared with Insig
 
 | Область | MCP tools |
 |---|---|
-| Investigations | `get_investigations` (incl. `start_time`/`end_time`/`sort`), `search_investigations`, `get_investigation_details`, `close_investigation` (confirm required) |
+| Investigations | `get_investigations` (incl. `start_time`/`end_time`/`sort`), `search_investigations`, `get_investigation_details`, `close_investigation`; `set_investigation_status` / `_priority` / `_disposition`, `update_investigation`, `create_investigation`, `change_investigation_aisoc_clusters` (all confirm required) |
 | Entity context | `search_idr_entities`, `get_idr_entity` — users, assets, accounts, local accounts (API v1) |
 | Platform health | `get_idr_health_metrics` — agents, collectors, event sources, sensors (API v2) |
 | Alert evidence | `get_alert_evidence` — raw source event (user, IP, geolocation, service, result) |

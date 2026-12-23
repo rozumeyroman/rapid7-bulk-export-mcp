@@ -40,6 +40,12 @@ WRITE_TOOLS = (
     "add_investigation_comment",
     "assign_investigation",
     "close_investigation",
+    "set_investigation_status",
+    "set_investigation_priority",
+    "set_investigation_disposition",
+    "update_investigation",
+    "create_investigation",
+    "change_investigation_aisoc_clusters",
     "create_saved_query",
     "delete_saved_query",
 )

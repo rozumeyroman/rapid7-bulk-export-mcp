@@ -26,7 +26,7 @@ def send_idr_request(
     path: str,
     api_key: str,
     params: Optional[Dict[str, Any]] = None,
-    json_body: Optional[Dict[str, Any]] = None,
+    json_body: Optional[Any] = None,
     accept_version: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
@@ -38,7 +38,8 @@ def send_idr_request(
         path: API path starting with a slash, e.g. /idr/v2/investigations
         api_key: The API key for authentication
         params: Optional query string parameters
-        json_body: Optional JSON request body
+        json_body: Optional JSON request body: an object, or a list for
+            endpoints that take a bare array (aisoc-clusters)
         accept_version: Optional value for the Accept-version header,
             required by APIs still in preview mode
 

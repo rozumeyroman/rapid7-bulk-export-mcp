@@ -88,16 +88,26 @@ from .insightidr_log_search_manager import (
     run_saved_query as idr_run_saved_query,
 )
 from .insightidr_manager import (
+    PATCHABLE_STATUSES,
+    SETTABLE_STATUSES,
     VALID_DISPOSITIONS,
+    VALID_PRIORITIES,
+    investigation_fields,
 )
 from .insightidr_manager import (
     assign_investigation as idr_assign_investigation,
+)
+from .insightidr_manager import (
+    change_investigation_aisoc_clusters as idr_change_investigation_aisoc_clusters,
 )
 from .insightidr_manager import (
     close_investigation as idr_close_investigation,
 )
 from .insightidr_manager import (
     create_comment as idr_create_comment,
+)
+from .insightidr_manager import (
+    create_investigation as idr_create_investigation,
 )
 from .insightidr_manager import (
     get_alert_evidence as idr_get_alert_evidence,
@@ -122,6 +132,18 @@ from .insightidr_manager import (
 )
 from .insightidr_manager import (
     search_investigations as idr_search_investigations,
+)
+from .insightidr_manager import (
+    set_investigation_disposition as idr_set_investigation_disposition,
+)
+from .insightidr_manager import (
+    set_investigation_priority as idr_set_investigation_priority,
+)
+from .insightidr_manager import (
+    set_investigation_status as idr_set_investigation_status,
+)
+from .insightidr_manager import (
+    update_investigation as idr_update_investigation,
 )
 from .risk_score_coverage import (
     VULNERABILITIES_TABLE,
@@ -3075,6 +3097,360 @@ def close_investigation(investigation_id: str, disposition: str, confirm: bool =
 
     except Exception as e:
         return f"✗ Error closing investigation: {str(e)}"
+
+
+def _investigation_state(inv: dict) -> str:
+    """One block with the fields the investigation write tools change."""
+    return (
+        f"Title: {inv.get('title', '?')}\n"
+        f"ID: {inv.get('rrn', inv.get('id', '?'))}\n"
+        f"Status: {inv.get('status', '?')}\n"
+        f"Priority: {inv.get('priority', '?')}\n"
+        f"Disposition: {inv.get('disposition', '-')}\n"
+        f"Assignee: {(inv.get('assignee') or {}).get('email', 'Unassigned')}"
+    )
+
+
+def _http_status(error: Exception) -> Optional[int]:
+    response = getattr(error, "response", None)
+    return getattr(response, "status_code", None)
+
+
+def _set_investigation_field(
+    tool: str, field: str, investigation_id: str, value: str, allowed: tuple, setter, confirm: bool
+) -> str:
+    """Preview-then-apply flow shared by the single-field investigation setters."""
+    value = value.strip().upper()
+    if value not in allowed:
+        return f"✗ Invalid {field}: '{value}'. Valid values are: {', '.join(allowed)}"
+    try:
+        config = load_config()
+        current = idr_get_investigation(config, investigation_id)
+        if current.get(field) == value:
+            return f"ℹ️ The {field} is already {value} — no action taken.\n\n{_investigation_state(current)}"
+        if not confirm:
+            return (
+                f"⚠️ This will change the {field} of the following investigation from "
+                f"{current.get(field, '?')} to {value}. No changes have been made yet.\n\n"
+                f"{_investigation_state(current)}\n\n"
+                f'To proceed, call {tool}(investigation_id="{investigation_id}", {field}="{value}", confirm=True)'
+            )
+        result = setter(config, investigation_id, value) or current
+        return f"✓ Investigation {field} set to {result.get(field, value)}.\n\n{_investigation_state(result)}"
+    except Exception as e:
+        return f"✗ Error setting investigation {field}: {str(e)}"
+
+
+_WRITE_ANNOTATIONS = dict(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True)
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(title="Set Rapid7 InsightIDR Investigation Status", **_WRITE_ANNOTATIONS),
+    tags={WRITE_TOOL_TAG},
+    auth=_require_write_scope,
+)
+def set_investigation_status(investigation_id: str, status: str, confirm: bool = False) -> str:
+    """Set an InsightIDR investigation's status to OPEN, INVESTIGATING or WAITING. WRITE operation.
+
+    Use it to take an investigation into work (INVESTIGATING), park it while
+    waiting on someone (WAITING), or reopen a closed one (OPEN). To close,
+    use close_investigation: closing needs a disposition.
+
+    SAFETY: Call once WITHOUT confirm=True first — it previews the change and
+    makes none. Call again with confirm=True only after the user approves.
+
+    Args:
+        investigation_id: The investigation ID or RRN (from get_investigations).
+        status: "OPEN", "INVESTIGATING" or "WAITING". Case-insensitive.
+        confirm: Must be True to actually change the status.
+    """
+    if status.strip().upper() == "CLOSED":
+        return "✗ To close an investigation use close_investigation, which sets the required disposition."
+    return _set_investigation_field(
+        "set_investigation_status",
+        "status",
+        investigation_id,
+        status,
+        SETTABLE_STATUSES,
+        idr_set_investigation_status,
+        confirm,
+    )
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(title="Set Rapid7 InsightIDR Investigation Priority", **_WRITE_ANNOTATIONS),
+    tags={WRITE_TOOL_TAG},
+    auth=_require_write_scope,
+)
+def set_investigation_priority(investigation_id: str, priority: str, confirm: bool = False) -> str:
+    """Set an InsightIDR investigation's priority. WRITE operation.
+
+    SAFETY: Call once WITHOUT confirm=True first — it previews the change and
+    makes none. Call again with confirm=True only after the user approves.
+
+    Args:
+        investigation_id: The investigation ID or RRN (from get_investigations).
+        priority: "UNSPECIFIED", "LOW", "MEDIUM", "HIGH" or "CRITICAL". Case-insensitive.
+        confirm: Must be True to actually change the priority.
+    """
+    return _set_investigation_field(
+        "set_investigation_priority",
+        "priority",
+        investigation_id,
+        priority,
+        VALID_PRIORITIES,
+        idr_set_investigation_priority,
+        confirm,
+    )
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(title="Set Rapid7 InsightIDR Investigation Disposition", **_WRITE_ANNOTATIONS),
+    tags={WRITE_TOOL_TAG},
+    auth=_require_write_scope,
+)
+def set_investigation_disposition(investigation_id: str, disposition: str, confirm: bool = False) -> str:
+    """Set an InsightIDR investigation's disposition (verdict) without closing it. WRITE operation.
+
+    SAFETY: Call once WITHOUT confirm=True first — it previews the change and
+    makes none. Call again with confirm=True only after the user approves.
+
+    Args:
+        investigation_id: The investigation ID or RRN (from get_investigations).
+        disposition: "BENIGN", "MALICIOUS", "NOT_APPLICABLE" or "SECURITY_TEST"
+                     (authorized testing). Case-insensitive.
+        confirm: Must be True to actually change the disposition.
+    """
+    return _set_investigation_field(
+        "set_investigation_disposition",
+        "disposition",
+        investigation_id,
+        disposition,
+        VALID_DISPOSITIONS,
+        idr_set_investigation_disposition,
+        confirm,
+    )
+
+
+def _upper(value: Optional[str]) -> Optional[str]:
+    return value.strip().upper() if value is not None and value.strip() else None
+
+
+def _blank_to_none(value: Optional[str]) -> Optional[str]:
+    return value if value is not None and value.strip() else None
+
+
+def _describe_fields(body: dict) -> str:
+    lines = []
+    for key, value in body.items():
+        if key == "assignee":
+            value = value["email"]
+        elif key == "alert_cluster_rrns":
+            value = ", ".join(value)
+        lines.append(f"  {key}: {value}")
+    return "\n".join(lines)
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(title="Update Rapid7 InsightIDR Investigation", **_WRITE_ANNOTATIONS),
+    tags={WRITE_TOOL_TAG},
+    auth=_require_write_scope,
+)
+def update_investigation(
+    investigation_id: str,
+    title: Optional[str] = None,
+    status: Optional[str] = None,
+    priority: Optional[str] = None,
+    disposition: Optional[str] = None,
+    assignee_email: Optional[str] = None,
+    confirm: bool = False,
+) -> str:
+    """Change several fields of one InsightIDR investigation at once, e.g. rename it. WRITE operation.
+
+    Fields left out stay unchanged. For a single field prefer the dedicated
+    tools (set_investigation_status/priority/disposition, assign_investigation,
+    close_investigation); use this one to rename an investigation or to
+    change several fields together.
+
+    SAFETY: Call once WITHOUT confirm=True first — it previews the change and
+    makes none. Call again with confirm=True only after the user approves.
+    Setting status CLOSED here closes the investigation and needs a disposition.
+
+    Args:
+        investigation_id: The investigation ID or RRN (from get_investigations).
+        title: New title.
+        status: "OPEN", "INVESTIGATING" or "CLOSED" (no WAITING here — use
+                set_investigation_status for it).
+        priority: "UNSPECIFIED", "LOW", "MEDIUM", "HIGH" or "CRITICAL".
+        disposition: "BENIGN", "MALICIOUS", "NOT_APPLICABLE" or "SECURITY_TEST".
+        assignee_email: Email of the new assignee (they are notified by email).
+        confirm: Must be True to actually apply the change.
+    """
+    try:
+        body = investigation_fields(
+            title=_blank_to_none(title),
+            status=_upper(status),
+            priority=_upper(priority),
+            disposition=_upper(disposition),
+            assignee_email=_blank_to_none(assignee_email),
+        )
+    except ValueError as e:
+        return f"✗ {e} Valid statuses here: {', '.join(PATCHABLE_STATUSES)}."
+    if not body:
+        return "✗ Nothing to update: give at least one of title, status, priority, disposition, assignee_email."
+
+    try:
+        config = load_config()
+        current = idr_get_investigation(config, investigation_id)
+        if not confirm:
+            closing = " This CLOSES the investigation." if body.get("status") == "CLOSED" else ""
+            args = ", ".join(
+                f'{k}="{v}"'
+                for k, v in (
+                    ("title", body.get("title")),
+                    ("status", body.get("status")),
+                    ("priority", body.get("priority")),
+                    ("disposition", body.get("disposition")),
+                    ("assignee_email", (body.get("assignee") or {}).get("email")),
+                )
+                if v is not None
+            )
+            return (
+                f"⚠️ This will update the following investigation.{closing} No changes have been made yet.\n\n"
+                f"Current:\n{_investigation_state(current)}\n\n"
+                f"New values:\n{_describe_fields(body)}\n\n"
+                f'To proceed, call update_investigation(investigation_id="{investigation_id}", {args}, confirm=True)'
+            )
+        result = idr_update_investigation(
+            config,
+            investigation_id,
+            title=body.get("title"),
+            status=body.get("status"),
+            priority=body.get("priority"),
+            disposition=body.get("disposition"),
+            assignee_email=(body.get("assignee") or {}).get("email"),
+        )
+        return f"✓ Investigation updated.\n\n{_investigation_state(result or current)}"
+    except Exception as e:
+        return f"✗ Error updating investigation: {str(e)}"
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        title="Create Rapid7 InsightIDR Investigation",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=True,
+    ),
+    tags={WRITE_TOOL_TAG},
+    auth=_require_write_scope,
+)
+def create_investigation(
+    title: str,
+    priority: Optional[str] = None,
+    status: Optional[str] = None,
+    disposition: Optional[str] = None,
+    assignee_email: Optional[str] = None,
+    alert_cluster_rrns: Optional[list[str]] = None,
+    confirm: bool = False,
+) -> str:
+    """Create an InsightIDR investigation manually, e.g. for a threat-hunt finding. WRITE operation.
+
+    Optionally links AI SOC alert clusters to the new investigation. Rapid7
+    documents that creating investigations requires a *user* API key; with an
+    organization key the API may refuse (401/403).
+
+    SAFETY: Call once WITHOUT confirm=True first — it previews the new
+    investigation and creates nothing. Call again with confirm=True only after
+    the user approves. Every confirmed call creates a new investigation.
+
+    Args:
+        title: Investigation title (required).
+        priority: "UNSPECIFIED", "LOW", "MEDIUM", "HIGH" or "CRITICAL".
+        status: "OPEN" (API default), "INVESTIGATING" or "CLOSED" (needs a disposition).
+        disposition: "BENIGN", "MALICIOUS", "NOT_APPLICABLE" or "SECURITY_TEST".
+        assignee_email: Email of the assignee (they are notified by email).
+        alert_cluster_rrns: AI SOC alert cluster RRNs to link.
+        confirm: Must be True to actually create the investigation.
+    """
+    if not title or not title.strip():
+        return "✗ Title cannot be empty."
+    fields = dict(
+        status=_upper(status),
+        priority=_upper(priority),
+        disposition=_upper(disposition),
+        assignee_email=_blank_to_none(assignee_email),
+    )
+    clusters = [c.strip() for c in alert_cluster_rrns or [] if c and c.strip()]
+    try:
+        body = investigation_fields(title=title, **fields)
+    except ValueError as e:
+        return f"✗ {e}"
+    if clusters:
+        body["alert_cluster_rrns"] = clusters
+
+    if not confirm:
+        return (
+            f"⚠️ This will CREATE a new investigation in InsightIDR. Nothing has been created yet.\n\n"
+            f"{_describe_fields(body)}\n\n"
+            f"To proceed, call create_investigation again with the same arguments and confirm=True."
+        )
+    try:
+        config = load_config()
+        result = idr_create_investigation(config, title, alert_cluster_rrns=clusters or None, **fields)
+        return f"✓ Investigation created.\n\n{_investigation_state(result)}"
+    except Exception as e:
+        hint = ""
+        if _http_status(e) in (401, 403):
+            hint = "\nCreating investigations requires a user API key; the server may be using an organization key."
+        return f"✗ Error creating investigation: {str(e)}{hint}"
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(title="Link or Unlink AI SOC Clusters on an Investigation", **_WRITE_ANNOTATIONS),
+    tags={WRITE_TOOL_TAG},
+    auth=_require_write_scope,
+)
+def change_investigation_aisoc_clusters(
+    investigation_id: str, cluster_rrns: list[str], action: str, confirm: bool = False
+) -> str:
+    """Link AI SOC alert clusters to an investigation, or unlink them. WRITE operation.
+
+    SAFETY: Call once WITHOUT confirm=True first — it previews the change and
+    makes none. Call again with confirm=True only after the user approves.
+
+    Args:
+        investigation_id: The investigation RRN (the API takes an RRN, not a short id).
+        cluster_rrns: AI SOC alert cluster RRNs.
+        action: "add" to link the clusters, "remove" to unlink them.
+        confirm: Must be True to actually apply the change.
+    """
+    action = action.strip().lower()
+    if action not in ("add", "remove"):
+        return "✗ Invalid action: use 'add' or 'remove'."
+    clusters = [c.strip() for c in cluster_rrns or [] if c and c.strip()]
+    if not clusters:
+        return "✗ Give at least one alert cluster RRN."
+    try:
+        config = load_config()
+        current = idr_get_investigation(config, investigation_id)
+        verb = "LINK to" if action == "add" else "UNLINK from"
+        if not confirm:
+            listed = "\n".join(f"  {c}" for c in clusters)
+            return (
+                f"⚠️ This will {verb} the following investigation {len(clusters)} AI SOC alert cluster(s). "
+                f"No changes have been made yet.\n\n{_investigation_state(current)}\n\nClusters:\n{listed}\n\n"
+                f"To proceed, call change_investigation_aisoc_clusters again with the same arguments and confirm=True."
+            )
+        result = idr_change_investigation_aisoc_clusters(config, investigation_id, clusters, action)
+        done = "linked" if action == "add" else "unlinked"
+        # 204 -> {}; a 207 body lists the clusters that belong to another investigation.
+        if result and "title" not in result:
+            return f"⚠️ Partly done: some clusters were not {done}. API response:\n{json.dumps(result, indent=2)}"
+        return f"✓ {len(clusters)} cluster(s) {done}.\n\n{_investigation_state(current)}"
+    except Exception as e:
+        return f"✗ Error changing AI SOC clusters: {str(e)}"
 
 
 def _log_query_still_pending(result: dict) -> bool:

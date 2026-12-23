@@ -15,6 +15,12 @@
   builds a personal plugin zip with the login and host built in, plus the InsightVM and
   InsightIDR skills; users upload it in Claude Desktop and restart, with no config editing
   and no manual first login (`StrictHostKeyChecking=accept-new`).
+- **InsightIDR: investigation management tools** (Investigations v2). `set_investigation_status`
+  (`INVESTIGATING`, `WAITING`, or reopen with `OPEN`), `set_investigation_priority`,
+  `set_investigation_disposition`, `update_investigation` (rename / several fields in one PATCH),
+  `create_investigation` (optionally from AI SOC alert clusters; Rapid7 requires a user API key)
+  and `change_investigation_aisoc_clusters` (link/unlink). All preview first and need
+  `confirm=True`. Bulk close and unlinking alerts stay deliberately unimplemented.
 - **InsightIDR: time window and ordering for `get_investigations`.** New `start_time`,
   `end_time` and `sort` parameters. Without `start_time` the API only returns the last
   28 days, sorted by priority; the tool docstring and skill now say so. `sort` is validated

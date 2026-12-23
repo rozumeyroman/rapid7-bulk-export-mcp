@@ -90,6 +90,12 @@ As of this version, the skill covers three MCP tools:
 | `list_investigation_comments(investigation_id, limit?)` | List comments on an investigation, newest first |
 | `add_investigation_comment(investigation_id, body)` | Add a comment — no confirm needed, it doesn't change investigation state |
 | `close_investigation(investigation_id, disposition, confirm?)` | Close one investigation — two-step confirm required |
+| `set_investigation_status(investigation_id, status, confirm?)` | Move to `INVESTIGATING` / `WAITING`, or reopen (`OPEN`) — two-step confirm |
+| `set_investigation_priority(investigation_id, priority, confirm?)` | Change priority — two-step confirm |
+| `set_investigation_disposition(investigation_id, disposition, confirm?)` | Set the verdict without closing — two-step confirm |
+| `update_investigation(investigation_id, title?, status?, priority?, disposition?, assignee_email?, confirm?)` | Rename or change several fields at once — two-step confirm |
+| `create_investigation(title, priority?, status?, disposition?, assignee_email?, alert_cluster_rrns?, confirm?)` | Create an investigation manually (needs a user API key per Rapid7) — two-step confirm |
+| `change_investigation_aisoc_clusters(investigation_id, cluster_rrns, action, confirm?)` | Link (`add`) or unlink (`remove`) AI SOC alert clusters — two-step confirm |
 | `search_idr_entities(entity_type, name?, ...)` / `get_idr_entity(entity_type, rrn)` | Users, assets, accounts, and local accounts InsightIDR knows about. User/account records are personal data. |
 | `get_idr_health_metrics(resource_types?, include_epm?, problems_only?)` | Health of agents, collectors, event sources, network sensors, and other collection components |
 | `list_logs()` / `list_logsets()` | Logs and named log groupings available for search |

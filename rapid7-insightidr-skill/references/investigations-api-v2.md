@@ -30,20 +30,20 @@ notice.
 | Method | Path | operationId | Implemented as | Notes |
 |---|---|---|---|---|
 | GET | `/idr/v2/investigations` | `listInvestigations` | `list_investigations` (tool: `get_investigations`) | Query params below — `start_time`/`end_time`/`sort` exposed since 2026-11 |
-| POST | `/idr/v2/investigations` | `createInvestigation` | — not implemented | Body: `CreateInvestigationRequestV2` |
+| POST | `/idr/v2/investigations` | `createInvestigation` | `create_investigation` | Body: `CreateInvestigationRequestV2`. Requires a **user** API key per the spec |
 | POST | `/idr/v2/investigations/_search` | `searchInvestigations` | `search_investigations` | Richer filtering than `listInvestigations` — see Search fields below |
 | POST | `/idr/v2/investigations/bulk_close` | `bulkCloseInvestigations` | — deliberately NOT implemented | Filter-based bulk close — see "Why bulk_close is intentionally unused" below |
 | GET | `/idr/v2/investigations/{id}` | `getInvestigationById` | `get_investigation` | `id` accepts either short id or full rrn |
-| PATCH | `/idr/v2/investigations/{id}` | `updateInvestigation` | — not implemented | Multi-field update in one call; could replace several single-field tools below |
-| PUT | `/idr/v2/investigations/{id}/status/{status}` | `setStatus` | `close_investigation` (status hardcoded to `CLOSED`) | Body: `{disposition, threat_command_close_reason?, threat_command_free_text?}` |
-| PUT | `/idr/v2/investigations/{id}/priority/{priority}` | `setPriority` | — not implemented | No request body |
-| PUT | `/idr/v2/investigations/{id}/disposition/{disposition}` | `setDisposition` | — not implemented | No request body |
+| PATCH | `/idr/v2/investigations/{id}` | `updateInvestigation` | `update_investigation` | Multi-field update in one call (title, status without WAITING, priority, disposition, assignee) |
+| PUT | `/idr/v2/investigations/{id}/status/{status}` | `setStatus` | `close_investigation` (`CLOSED` + disposition); `set_investigation_status` (`OPEN`/`INVESTIGATING`/`WAITING`, no body) | Body: `{disposition, threat_command_close_reason?, threat_command_free_text?}` |
+| PUT | `/idr/v2/investigations/{id}/priority/{priority}` | `setPriority` | `set_investigation_priority` | No request body |
+| PUT | `/idr/v2/investigations/{id}/disposition/{disposition}` | `setDisposition` | `set_investigation_disposition` | No request body |
 | PUT | `/idr/v2/investigations/{id}/assignee` | `assignUserToInvestigation` | `assign_investigation` | Body: `{user_email_address}` |
 | GET | `/idr/v2/investigations/{identifier}/alerts` | `listInvestigationAlerts` | `list_investigation_alerts` | Alert metadata only, not event evidence |
-| DELETE | `/idr/v2/investigations/{identifier}/alerts/{alertRrn}` | `removeAlertFromInvestigation` | — not implemented | Unlink an alert from an investigation |
-| POST | `/idr/v2/investigations/aisoc-clusters` | `createAiSocClusterInvestigation` | — not implemented | New 2026-11. Create an investigation from AISOC alert clusters; requires a **user** API key |
-| POST | `/idr/v2/investigations/{investigationRrn}/aisoc-clusters` | `addAiSocClusters` | — not implemented | New 2026-11. Body: list of alert-cluster RRNs |
-| DELETE | `/idr/v2/investigations/{investigationRrn}/aisoc-clusters` | `removeAiSocClusters` | — not implemented | New 2026-11. Body: list of alert-cluster RRNs |
+| DELETE | `/idr/v2/investigations/{identifier}/alerts/{alertRrn}` | `removeAlertFromInvestigation` | — deliberately NOT implemented | Unlinking an alert removes evidence from an investigation |
+| POST | `/idr/v2/investigations/aisoc-clusters` | `createAiSocClusterInvestigation` | `create_investigation` with `alert_cluster_rrns` | New 2026-11. Create an investigation from AISOC alert clusters; requires a **user** API key |
+| POST | `/idr/v2/investigations/{investigationRrn}/aisoc-clusters` | `addAiSocClusters` | `change_investigation_aisoc_clusters` (`add`) | New 2026-11. Body: bare list of alert-cluster RRNs. `204` = all linked; `207` body lists clusters that belong to another investigation |
+| DELETE | `/idr/v2/investigations/{investigationRrn}/aisoc-clusters` | `removeAiSocClusters` | `change_investigation_aisoc_clusters` (`remove`) | New 2026-11. Body: bare list of alert-cluster RRNs |
 | GET | `/idr/v2/health-metrics` | `getMetricsV2` | `get_health_metrics` (tool: `get_idr_health_metrics`) | Params `resourceTypes`, `withEpm`, `orgId`. Valid `resourceTypes` (live 400 message): `agent, collectors, network_sensors, orchestrator, data_exporters, scan_engines, honeypots, event_sources` — the spec's `sensors` is rejected. Records carry no `type`, and RRN formats differ per product (`rrn:agents:…`, `rrn:collection:…:eventsource:collector:…`, `rrn:icon:…:orchestrator:…`), so the tool requests one type per call. `207`/`200` metadata may carry `failed_to_load` / `unlicensed_resource_types` |
 | GET | `/idr/v2/investigations/{identifier}/rapid7-product-alerts` | `getInvestigationRapid7ProductAlertInfo` | `list_investigation_product_alerts` | Alerts from OTHER Rapid7 products (Threat Command, Insight Agent) tied to this investigation — separate from InsightIDR's own alerts. Response is a plain JSON array, not a paginated `{data, metadata}` object like other list endpoints here. |
 
@@ -112,15 +112,15 @@ targets one explicit, already-reviewed investigation. Do not propose using
 reviewed — loop `close_investigation` (with its confirm flow) per ID instead.
 See `WHATS_NEW_INSIGHTIDR.md` (Phase 1 entry) for the original reasoning.
 
-## `updateInvestigation` (PATCH) — a possible future consolidation
+## `updateInvestigation` (PATCH)
 
-Can set `title`, `status`, `priority`, `disposition`, and `assignee`
-(`{"email": "..."} ` or `{"email": null}` to unassign) in a single call, plus
-Threat Command close-reason fields. This server currently uses separate
-single-purpose calls (`close_investigation` for status+disposition,
-`assign_investigation` for assignee). If a future request needs to change
-multiple fields atomically (e.g. "reassign AND bump priority"), this endpoint
-is the right one to reach for instead of chaining several single-field calls.
+Sets `title`, `status`, `priority`, `disposition` and `assignee`
+(`{"email": "..."}`) in one call, exposed as `update_investigation`. Its status
+enum is `OPEN`/`INVESTIGATING`/`CLOSED` — no `WAITING` (use
+`set_investigation_status`), and `CLOSED` needs a disposition. For a single
+field the dedicated tools are clearer; use PATCH to rename an investigation or
+change several fields atomically. Unassigning (`{"email": null}`) and the
+Threat Command close-reason fields are not exposed.
 
 **Known gap**: `list_investigation_product_alerts` surfaces
 `applicable_close_reasons` for Threat Command-linked investigations (e.g.

@@ -48,7 +48,7 @@ LEQL gotcha: `statement=""` (empty string) matches every event with no filter. `
 
 ### Two-step write safety
 
-Every InsightIDR write operation (`close_investigation`, `assign_investigation`, `create_saved_query`, `delete_saved_query`) requires a `confirm` parameter: called without it, the tool returns a preview of the change; the caller must re-call with `confirm=True` to execute. `add_investigation_comment` is the one exception — it doesn't change investigation state, so no confirm step. Investigations are never closed in bulk by filter — only by a single explicit ID.
+Every InsightIDR write operation (`close_investigation`, `assign_investigation`, `set_investigation_status`/`_priority`/`_disposition`, `update_investigation`, `create_investigation`, `change_investigation_aisoc_clusters`, `create_saved_query`, `delete_saved_query`) requires a `confirm` parameter: called without it, the tool returns a preview of the change; the caller must re-call with `confirm=True` to execute. `add_investigation_comment` is the one exception — it doesn't change investigation state, so no confirm step. Investigations are never closed in bulk by filter — only by a single explicit ID.
 
 ### API reference docs
 

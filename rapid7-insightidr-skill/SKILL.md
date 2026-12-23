@@ -32,6 +32,7 @@ This skill ONLY works with the Rapid7 MCP server's InsightIDR tools:
 - `list_investigation_comments(investigation_id, limit?)` — list comments on an investigation, newest first
 - `add_investigation_comment(investigation_id, body)` — add a comment (no confirm needed — see "Comments" below for why)
 - `close_investigation(investigation_id, disposition, confirm?)` — close one investigation (two-step confirm)
+- `set_investigation_status` / `set_investigation_priority` / `set_investigation_disposition(investigation_id, value, confirm?)`, `update_investigation(investigation_id, title?, status?, priority?, disposition?, assignee_email?, confirm?)`, `create_investigation(title, ..., alert_cluster_rrns?, confirm?)`, `change_investigation_aisoc_clusters(investigation_rrn, cluster_rrns, action, confirm?)` — manage investigations, all two-step confirm (see "Managing Investigations" below)
 - `search_idr_entities(entity_type, name?, domain?, user_name?, asset_name?, disabled?, exact?, limit?)` / `get_idr_entity(entity_type, rrn)` — users, assets, accounts, and local accounts InsightIDR knows about (privacy note applies to users/accounts)
 - `get_idr_health_metrics(resource_types?, include_epm?, problems_only?)` — health of agents, collectors, event sources, network sensors, and other collection components
 - `list_logs()` / `list_logsets()` — logs and named log groupings available for search
@@ -45,7 +46,7 @@ If these tools are not available, STOP and tell the user: "The Rapid7 MCP server
 
 `references/investigations-api-v2.md` (condensed) and `references/investigations-api-v2.json` (the full official OpenAPI spec, verbatim), plus `references/comments-api-v1.md`/`references/insightidr-api-v1.json` for Comments, and `references/log-search-api.md` for Log Search, live in this skill's directory. They cover every endpoint, parameter, and enum this server touches — including several not implemented yet:
 
-- `createInvestigation` (POST), `updateInvestigation` (PATCH — can set title/status/priority/disposition/assignee in one call), `setPriority`, `setDisposition` (single-field versions of what `close_investigation` does for status), `removeAlertFromInvestigation`, and the new AISOC-cluster endpoints.
+- `removeAlertFromInvestigation` and `bulkCloseInvestigations` — deliberately not exposed.
 - v1: attachments, comment get/delete/visibility, Community Threats (custom IOC lists), adding collectors.
 - Log Search: single-log/logset detail lookups, log/logset create/rename/delete, saved query update-in-place — see `log-search-api.md`'s "Not implemented this iteration" section for the reasoning behind each.
 
@@ -261,6 +262,23 @@ If `close_investigation` reports the investigation is already `CLOSED`, that's i
 **Choosing a disposition**: base it on the alert evidence from `get_investigation_details`, not on the investigation title alone. If the evidence is genuinely ambiguous, say so and ask the user rather than guessing between `BENIGN` and `NOT_APPLICABLE`.
 
 **Threat Command-linked investigations**: check `get_investigation_product_alerts` first if the investigation might be Threat Command-linked — it lists `applicable_close_reasons` (e.g. `ProblemSolved`, `FalsePositive`). `close_investigation` does NOT currently forward a Threat Command close reason to the API (a known gap — see `references/investigations-api-v2.md`); mention this limitation to the user rather than silently ignoring a close reason they explicitly want recorded.
+
+## Managing Investigations — status, priority, disposition, title, creation
+
+Every tool below is a write operation with the same two-step flow as `close_investigation`: call without `confirm`, show the preview, wait for explicit approval, then call again with `confirm=True`.
+
+| Need | Tool |
+|---|---|
+| Take into work / park / reopen | `set_investigation_status(id, "INVESTIGATING" \| "WAITING" \| "OPEN")` — `OPEN` on a closed investigation reopens it. `CLOSED` is refused: use `close_investigation` |
+| Change priority | `set_investigation_priority(id, "UNSPECIFIED" \| "LOW" \| "MEDIUM" \| "HIGH" \| "CRITICAL")` |
+| Record a verdict but keep it open | `set_investigation_disposition(id, "BENIGN" \| "MALICIOUS" \| "NOT_APPLICABLE" \| "SECURITY_TEST")` |
+| Rename, or change several fields together | `update_investigation(id, title?, status?, priority?, disposition?, assignee_email?)` — status here is `OPEN`/`INVESTIGATING`/`CLOSED` (no `WAITING`); `CLOSED` needs a disposition. A preview that says "This CLOSES the investigation" deserves the same care as `close_investigation` |
+| Open a new investigation (e.g. from a threat hunt or log search finding) | `create_investigation(title, priority?, status?, disposition?, assignee_email?, alert_cluster_rrns?)` — every confirmed call creates a new one, so never retry blindly after an error. Rapid7 requires a **user** API key for creation; a 401/403 with an organization key is expected — tell the user rather than retrying |
+| Link / unlink AI SOC alert clusters | `change_investigation_aisoc_clusters(investigation_rrn, cluster_rrns, "add" \| "remove")` — takes the full RRN. A "Partly done" result lists clusters already tied to another investigation |
+
+Setting a field to the value it already has is a no-op the tools report as informational. Prefer the single-field tools for one change: their preview shows exactly what moves from what to what. Assignment still goes through `assign_investigation`, unless it's one of several fields changed together with `update_investigation`.
+
+Deliberately not available: bulk close by filter, and unlinking an alert from an investigation (it removes evidence).
 
 ## Common Analysis Patterns
 
