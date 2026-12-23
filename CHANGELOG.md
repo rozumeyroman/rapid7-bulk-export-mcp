@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Merged upstream 0.8.0 – 0.9.1** from rapid7/rapid7-bulk-export-mcp: dependency CVE fixes
+  and Python 3.11+, multi-org reporting, and the Claude Code plugin layout (see below).
 - **Team deployment on a Linux host over SSH** (`deploy/ssh-host/`). Claude Desktop runs the
   server through `ssh`; each user's key is pinned to an audited launcher that starts the
   container over stdio and logs every tool call with the user and source IP to journald.
@@ -33,6 +35,101 @@
 - Refreshed the bundled InsightIDR v1 and v2 OpenAPI specs. Upstream added AISOC-cluster
   operations and v2 health metrics, and dropped cloud webhooks and RFI analyst endpoints from
   the public v1 spec.
+
+## 0.9.1
+
+### Added
+
+- **Claude Code plugin.** `plugins/rapid7-bulk-export/` is a Claude Code plugin with the MCP
+  server and the agent skill, listed in a marketplace at `.claude-plugin/marketplace.json`.
+  Install it with `/plugin install rapid7-bulk-export --marketplace rapid7/rapid7-bulk-export-mcp`
+  (Claude Code v2.1.275 or later).
+  Set the API key and region with the plugin's **Configure options** in `/plugin`; Claude Code
+  keeps the key in the system's secure credential store. The server runs with `uvx` from the wheel on the
+  matching GitHub release.
+- **Wheel release asset.** Each release attaches
+  `rapid7_vulnerability_export-<version>-py3-none-any.whl`, with build provenance.
+
+### Changed
+
+- **More version checks.** `make check-version` and `make bump-version` also cover the
+  Claude plugin's version and the release wheel its server runs.
+- **The Kiro power moved into the plugin folder.** `plugins/rapid7-bulk-export/` now holds the
+  Agent Plugins `plugin.json` and `mcp.json` beside the Claude Code files, with one copy of the
+  skill and icon. Install the power from
+  `https://github.com/rapid7/rapid7-bulk-export-mcp/tree/main/plugins/rapid7-bulk-export`. If you
+  installed it from the repository root, remove it and install it again from this URL.
+- **The Kiro power runs the server with `uvx` from the release wheel**, so it needs
+  [uv](https://docs.astral.sh/uv/) and no longer needs `rapid7-mcp-server` on your `PATH`.
+- **`icon-light.png` is a symlink to the plugin icon**, which was a byte-identical copy.
+- **The skill README no longer downloads `SKILL.md` with `curl`.** It points to plugin updates
+  and the latest release instead.
+- **The Claude Code README section installs the plugin.** Manual setup stays as an
+  alternative, without the `curl` skill download.
+
+## 0.9.0
+
+### Added
+
+- **Multi-org reporting.** An orgs file lists several organizations, and the server
+  exports each one with its own key into one database. The server uses the file that
+  `RAPID7_ORGS_FILE` names, else `orgs.json` in the data directory. Each entry has a
+  `label`, a `key_ref` and an optional `region`. A `key_ref` names an environment variable
+  or a key store entry, never the key. With no orgs file, single-org mode is unchanged.
+  See [docs/setting-up-organizations.md](docs/setting-up-organizations.md).
+- **`rapid7-orgs` command.** It adds, lists, checks, removes and clears organizations, and
+  has a menu. It stores keys in the macOS Keychain, Windows Credential Manager or Linux
+  Secret Service. It finds the region of each key with one read-only query per region.
+- **Multi-org tools.** `list_rapid7_orgs`, `open_rapid7_org_setup`,
+  `start_rapid7_multi_org_export`, `check_rapid7_multi_org_export` and
+  `get_rapid7_org_coverage`. An org-scoped load replaces only that organization's rows.
+- **Multi-org exposure report.** `generate_rapid7_dashboard_report` writes one HTML file
+  with inline SVG charts and opens it in the browser. `get_rapid7_dashboard_card` returns
+  the figures behind one card from fixed SQL. The `multi_org_report` prompt builds the
+  report from data already loaded. When an organization is missing, the report names it
+  and leaves out the combined figures.
+- **CISA KEV catalogue.** The server refreshes the catalogue after each multi-org load,
+  and the report counts findings in it. A failed refresh never fails the load.
+- **Organisation risk score.** After each organization's vulnerability load, the server
+  stores the platform's 0 to 1000 risk score for that organization. The platform supplies
+  it only where the feature is on, so "no score available from the platform" is a normal
+  state. `get_rapid7_org_coverage` gives the reason for each organization with no score.
+- **`compact_rapid7_database` tool.** It reclaims disk space after org-scoped refreshes.
+- **`me1` and `aps2` regions.**
+- **`RAPID7_API_KEY` is optional when an orgs file is in use.**
+
+### Changed
+
+- **Nine tools now need the write scope on the HTTP transport.** The new
+  `generate_rapid7_dashboard_report`, `open_rapid7_org_setup`,
+  `start_rapid7_multi_org_export`, `check_rapid7_multi_org_export` and
+  `compact_rapid7_database` join the four write tools from 0.7.0. Gating is inert on stdio.
+- **A region that is down fails fast.** The export names the region, and a multi-org poll
+  goes ahead for the other organizations.
+
+### Security
+
+- **Every org key is redacted from error text, and keys stay off signed URLs.**
+- **The orgs file refuses an inline `api_key`.**
+
+## 0.8.0
+
+### Breaking
+
+- **Python 3.11 or newer is required.** The fixed `dnspython` and `pyarrow` releases need
+  Python 3.11. The Docker image already runs Python 3.12.
+
+### Security
+
+- Upgraded `dnspython` to 2.9.2, `pydantic` to 2.14.4, `pyarrow` to 26.0.1 and
+  `opentelemetry-api` to 1.45.2 to fix known vulnerabilities.
+
+## 0.7.1
+
+### Security
+
+- Upgraded `authlib` to 1.9.1 and `joserfc` to 1.7.7 to fix JWS signature verification
+  bypasses, and `fastmcp` to 3.4.10.
 
 ## 0.7.0
 

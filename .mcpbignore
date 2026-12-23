@@ -9,11 +9,13 @@ tests/
 docs/
 README.md
 SECURITY.md
-LICENSE
+AGENTS.md
+CHANGELOG.md
 
 # Build artifacts
 *.mcpb
 rapid7-bulk-export-skill-*.zip
+dist/
 
 # IDE and OS
 .vscode/
@@ -38,5 +40,16 @@ venv/
 *.db
 *.db.wal
 
-# Skill folder (separate distribution)
-skills/
+# Kiro and Claude plugin, with the skill (separate distributions)
+plugins/
+.claude-plugin/
+
+# Deployment, build and internal metadata (not needed at runtime)
+deploy/
+scripts/
+Dockerfile
+docker-compose.yml
+.dockerignore
+Makefile
+cortex.yaml
+requirements.txt
