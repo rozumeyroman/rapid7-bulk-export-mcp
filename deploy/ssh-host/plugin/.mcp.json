@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "rapid7-remote": {
+      "command": "ssh",
+      "args": [
+        "-T",
+        "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "ServerAliveInterval=30",
+        "-l", "${user_config.login}",
+        "${user_config.host}"
+      ]
+    }
+  }
+}
