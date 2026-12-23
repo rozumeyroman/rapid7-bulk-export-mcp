@@ -1,0 +1,95 @@
+#!/usr/bin/python3 -I
+"""Rapid7 MCP launcher with per-user audit logging.
+
+Runs as root via sudo (see /etc/sudoers.d/rapid7-mcp). Relays the caller's
+stdin (MCP JSON-RPC over stdio) to the server container and writes one syslog
+line per tool call to the journal, tagged with the real user (SUDO_USER) and
+the SSH client address. stdout passes straight from the container to the caller.
+
+  journalctl -t rapid7-mcp                 # everything
+  journalctl -t rapid7-mcp --since today   # today
+  journalctl -t rapid7-mcp | grep ' alice@' # one user
+
+SSH_ORIGINAL_COMMAND=check prints a health line instead of starting the server.
+"""
+import json
+import os
+import pwd
+import subprocess
+import sys
+import syslog
+import time
+
+ENV_FILE = "/etc/rapid7/rapid7.env"
+IMAGE = "ghcr.io/rozumeyroman/rapid7-bulk-export-mcp:latest"
+VOLUME = "rapid7-data"
+MAX_ARGS = 4000  # truncate very long arguments (e.g. huge SQL) in the log line
+
+user = os.environ.get("SUDO_USER") or pwd.getpwuid(os.getuid()).pw_name
+ssh = os.environ.get("SSH_CLIENT", "").split()
+src = ssh[0] if ssh else "local"
+who = f"{user}@{src}"
+
+syslog.openlog("rapid7-mcp", syslog.LOG_PID, syslog.LOG_AUTH)
+
+
+def log(msg):
+    syslog.syslog(syslog.LOG_INFO, f"{who} {msg}")
+
+
+if os.environ.get("SSH_ORIGINAL_COMMAND", "").strip() == "check":
+    log("check")
+    print(f"rapid7-mcp: OK, user {user}, from {src}")
+    sys.exit(0)
+
+cmd = [
+    "docker", "run", "-i", "--rm", "--read-only", "--tmpfs", "/tmp",
+    "--security-opt", "no-new-privileges:true",
+    "--label", f"rapid7-mcp.user={user}",
+    "--env-file", ENV_FILE,
+    "-v", f"{VOLUME}:/data",
+    IMAGE,
+]
+
+started = time.time()
+calls = 0
+log("session start")
+proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=None, stderr=subprocess.DEVNULL)
+
+
+def audit(msg):
+    global calls
+    if not isinstance(msg, dict):
+        return
+    method = msg.get("method")
+    if method == "tools/call":
+        p = msg.get("params") or {}
+        args = json.dumps(p.get("arguments") or {}, ensure_ascii=False)
+        if len(args) > MAX_ARGS:
+            args = args[:MAX_ARGS] + "...(truncated)"
+        calls += 1
+        log(f"tools/call {p.get('name')} {args}")
+    elif method == "initialize":
+        ci = (msg.get("params") or {}).get("clientInfo") or {}
+        log(f"initialize client={ci.get('name')}/{ci.get('version')}")
+
+
+try:
+    for line in sys.stdin.buffer:
+        try:
+            m = json.loads(line)
+            for item in m if isinstance(m, list) else [m]:
+                audit(item)
+        except Exception:
+            pass  # never let logging break the relay
+        proc.stdin.write(line)
+        proc.stdin.flush()
+except (BrokenPipeError, KeyboardInterrupt):
+    pass
+finally:
+    try:
+        proc.stdin.close()
+    except Exception:
+        pass
+    rc = proc.wait()
+    log(f"session end rc={rc} calls={calls} duration={int(time.time() - started)}s")

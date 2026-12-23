@@ -100,6 +100,10 @@ Choose your AI tool below. Each guide walks through installing the MCP server, a
 
 To run the published image locally instead of the connector, see [docs/claude-desktop-docker.md](./docs/claude-desktop-docker.md) (Docker, Colima, OrbStack) or [docs/claude-desktop-apple-container.md](./docs/claude-desktop-apple-container.md) (Apple Container).
 
+#### Share one server with a team (Linux host over SSH)
+
+To run the server on a Linux host that several people use from Claude Desktop — no open port, no identity provider, a shared Rapid7 key the team cannot read, and a per-user audit log of tool calls — see [deploy/ssh-host](./deploy/ssh-host/README.md) (administrator) and [docs/claude-desktop-ssh-host.md](./docs/claude-desktop-ssh-host.md) (users, macOS and Windows).
+
 </details>
 
 <details>

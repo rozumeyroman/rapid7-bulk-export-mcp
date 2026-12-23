@@ -1,0 +1,19 @@
+#!/bin/bash
+# Add a team member who may only run the Rapid7 MCP server over SSH.
+#   sudo rapid7-mcp-adduser <login> '<ssh public key line>'
+# The key is pinned to the MCP launcher: no shell, no forwarding, no docker access.
+set -euo pipefail
+[ $# -eq 2 ] || { echo "usage: $0 <login> '<ssh-ed25519 AAAA... comment>'" >&2; exit 2; }
+U=$1; KEY=$2
+[[ $U =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || { echo "bad login: $U" >&2; exit 2; }
+echo "$KEY" | ssh-keygen -lf /dev/stdin >/dev/null 2>&1 || { echo "not a valid public key" >&2; exit 2; }
+[[ $KEY == *$'\n'* ]] && { echo "key must be one line" >&2; exit 2; }
+
+id "$U" >/dev/null 2>&1 || adduser --disabled-password --gecos "" "$U" >/dev/null
+usermod -aG rapid7-mcp "$U"
+install -d -m 700 -o "$U" -g "$U" "/home/$U/.ssh"
+echo "command=\"sudo -n /usr/local/sbin/rapid7-mcp-launch\",restrict $KEY" > "/home/$U/.ssh/authorized_keys"
+chown "$U:$U" "/home/$U/.ssh/authorized_keys"
+chmod 600 "/home/$U/.ssh/authorized_keys"
+echo "added $U: $(echo "$KEY" | ssh-keygen -lf /dev/stdin)"
+logger -t rapid7-mcp -p auth.info "admin $(logname 2>/dev/null || echo "${SUDO_USER:-root}") added user $U"

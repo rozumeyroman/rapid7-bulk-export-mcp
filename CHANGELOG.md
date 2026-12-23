@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Team deployment on a Linux host over SSH** (`deploy/ssh-host/`). Claude Desktop runs the
+  server through `ssh`; each user's key is pinned to an audited launcher that starts the
+  container over stdio and logs every tool call with the user and source IP to journald.
+  Users get no shell and no Docker access, and the shared Rapid7 key stays root-only. User
+  guide for macOS and Windows: `docs/claude-desktop-ssh-host.md`.
 - **InsightIDR: time window and ordering for `get_investigations`.** New `start_time`,
   `end_time` and `sort` parameters. Without `start_time` the API only returns the last
   28 days, sorted by priority; the tool docstring and skill now say so. `sort` is validated

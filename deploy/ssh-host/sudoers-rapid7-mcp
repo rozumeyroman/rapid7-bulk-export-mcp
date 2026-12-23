@@ -1,0 +1,3 @@
+# Rapid7 MCP: team members may run only the audited launcher
+Defaults!/usr/local/sbin/rapid7-mcp-launch env_keep += "SSH_CLIENT SSH_ORIGINAL_COMMAND"
+%rapid7-mcp ALL=(root) NOPASSWD: /usr/local/sbin/rapid7-mcp-launch
