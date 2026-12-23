@@ -1,6 +1,6 @@
 ---
 name: Rapid7 InsightIDR Investigations Expert
-description: Expert guidance for triaging, reviewing, commenting on, assigning, and closing Rapid7 InsightIDR investigations, plus searching raw log data (LEQL) — including paginating past query_logs' ~50-events-per-call cap to get the real last N events, all events over a period, or an approximate top-N by field — via the Command Platform REST API
+description: Expert guidance for triaging, reviewing, commenting on, assigning, and closing Rapid7 InsightIDR investigations, plus searching raw log data (LEQL) — preferring the official Rapid7 Platform MCP connector when connected, with this server's count-first, paged log search as the fallback — via the Command Platform REST API
 version: 0.5.0
 author: rozumeyroman@gmail.com
 tags: [security, siem, xdr, rapid7, insightidr, investigations, incident-response]
@@ -35,8 +35,8 @@ This skill ONLY works with the Rapid7 MCP server's InsightIDR tools:
 - `set_investigation_status` / `set_investigation_priority` / `set_investigation_disposition(investigation_id, value, confirm?)`, `update_investigation(investigation_id, title?, status?, priority?, disposition?, assignee_email?, confirm?)`, `create_investigation(title, ..., alert_cluster_rrns?, confirm?)`, `change_investigation_aisoc_clusters(investigation_rrn, cluster_rrns, action, confirm?)` — manage investigations, all two-step confirm (see "Managing Investigations" below)
 - `search_idr_entities(entity_type, name?, domain?, user_name?, asset_name?, disabled?, exact?, limit?)` / `get_idr_entity(entity_type, rrn)` — users, assets, accounts, and local accounts InsightIDR knows about (privacy note applies to users/accounts)
 - `get_idr_health_metrics(resource_types?, include_epm?, problems_only?)` — health of agents, collectors, event sources, network sensors, and other collection components
-- `list_logs()` / `list_logsets()` — logs and named log groupings available for search
-- `query_logs(log_ids, statement, time_range?, from_ms?, to_ms?)` — run a LEQL query against raw log data (see "Log Search" below — privacy note applies)
+- `list_logs(name_contains?, event_type?)` / `list_logsets()` / `inspect_log(log_id)` — find logs (with event type, products, logsets) and preview a log's fields
+- `query_logs(log_ids, statement, time_range?, from_ms?, to_ms?, per_page?, most_recent_first?, sequence_number?)` — LEQL search: statistics for groupby/calculate, otherwise one page of events with the next-page call. **Fallback only: prefer the Rapid7 Platform MCP connector when connected** (see "Log Search" below — privacy note applies)
 - `list_saved_queries()` / `run_saved_query(saved_query_id)` — list/run saved LEQL queries
 - `create_saved_query(name, log_ids, statement, ..., confirm?)` / `delete_saved_query(saved_query_id, confirm?)` — write, two-step confirm
 
@@ -145,73 +145,35 @@ Assigning an investigation is a **write operation on live SIEM data** — the as
 
 ## Log Search
 
-A genuinely separate API family from Investigations/Comments (different path prefix `/log_search`, no `Accept-version` header, async/pollable queries). See `references/log-search-api.md` for full endpoint details.
+### Which tools to use — Rapid7 connector first
 
-**Basic flow**:
+1. **If the Rapid7 Platform MCP connector is connected** (its tools are named `mcp_log_search_*`, e.g. `mcp_log_search_list_logs`, `mcp_log_search_inspect_log`, `mcp_log_search_query_logs_start` / `_poll`, `mcp_log_search_list_pcqs`, `mcp_log_search_query_pcq`), **use it for every log search** — it is Rapid7's own implementation, with pre-computed queries (PCQs) and an hourly rate-limit budget it reports. Follow its tool descriptions.
+2. **Only if that connector is not available**, use this server's `list_logs`, `inspect_log`, `query_logs` and `run_saved_query` (below).
+3. **When you fall back, tell the user once** that the official connector gives better log search, and recommend installing it: Claude → Settings → Connectors → browse the directory for **"Rapid7 Platform MCP"** (claude.ai/directory/rapid7-platform-mcp). It needs the user's own Rapid7 access. Searches through it do not go through this server, so they are not in this server's audit log.
+
+Saved queries (`list_saved_queries`, `run_saved_query`, `create_saved_query`, `delete_saved_query`) exist only on this server; use them regardless of the connector.
+
+### This server's log search (fallback)
+
+A separate API family from Investigations (path prefix `/log_search`, no `Accept-version` header, async queries). See `references/log-search-api.md`.
+
+**Flow — count first, then fetch events**:
 ```
-list_logs() → find the log_id(s) relevant to the question (e.g. "O365", "Windows Event Log")
-query_logs(log_ids="<id>", statement="<LEQL>", time_range="Last 7 Days")
-  → returns matching events, or a "still processing" note for unusually large queries
-```
-
-**LEQL basics**: a query statement like `where(user)`, `where(result=FAILED) groupby(source_ip)`, `calculate(count) timeslice(1h)`. This skill does not attempt to teach LEQL syntax in depth — if unsure, start narrow (`where(...)` on a specific field) and widen only if needed, rather than guessing a complex statement. `time_range` accepts relative windows like `"Today"`, `"Last 1 Day"`, `"Last 7 Days"`; use `from_ms`/`to_ms` (Unix milliseconds) instead for a precise window.
-
-**To match every event with no filter, use `statement=""` (empty string) — NOT `where()`.** `where()` with empty parentheses is invalid LEQL and the API rejects it with `400 "Invalid Query Syntax"`.
-
-**PRIVACY — same treatment as `get_alert_evidence`**: `query_logs` and `run_saved_query` return raw log content that can include real personal data (usernames, emails, source IPs, actions like password resets). Only fetch what's needed, extract relevant fields when presenting results instead of dumping every raw event by default, and never forward this output externally without the user's explicit instruction.
-
-**Async queries**: most queries resolve immediately. If `query_logs`/`run_saved_query` reports "still processing," that's unusual — consider narrowing the time range or statement rather than just retrying the same query, since retrying creates a brand-new query rather than resuming the pending one.
-
-### Pagination — getting more than 50 events, or the real "last N"
-
-**Empirically confirmed (live testing, not documented behavior)**: `query_logs` reliably returns at most ~50 events per call, regardless of `time_range` width or `max_events`. Those events are the **earliest matches chronologically within the requested window** — i.e. the *first* N events of the window, not the *last* N. Asking for `time_range="Last 1 Day"` and getting exactly 50 events back does NOT mean those are the day's most recent events; they're very likely a cluster from near the start of that window. Do not report a capped result as "the last N events" without pagination — say what it actually is instead.
-
-**Do not try to work around this by shrinking `time_range` alone** (e.g. jumping straight to `"Last 5 Minutes"`) — a very narrow window combined with several `log_ids` at once can itself return `400 Bad Request`. Widen first, then paginate forward with `from_ms` as below.
-
-**Algorithm — the real "last N events" (most recent first)**:
-1. Call `query_logs` with a reasonably wide `time_range` (e.g. `"Last 1 Hour"` or `"Last 1 Day"` — not `"Last 5 Minutes"`).
-2. If the response has exactly ~50 events, that's one page, not the whole window. Take the **maximum timestamp** in that page.
-3. Call `query_logs` again with `from_ms = <that max timestamp> + 1000` and `to_ms` left at the original window's end (or omitted to mean "now").
-4. Repeat step 2–3, accumulating pages, until either:
-   - a page comes back with fewer than ~50 events (you've reached the end of available data), or
-   - you've collected enough events / hit the safety limit below.
-5. Sort everything accumulated by timestamp descending and take the tail (most recent N) — that's the real answer.
-
-**Algorithm — "all events in period X" (period may contain >50 events)**:
-Same loop as above, but the stopping condition is `to_ms` (the end of the requested period) being reached, not a target count.
-
-**Safety limit**: stop and tell the user if the loop is approaching ~20 iterations / ~1000 accumulated events / ~30 seconds of wall time, rather than looping indefinitely — a busy log (e.g. a firewall log during a scan) can produce hundreds of events per second and never "run out" within a reasonable window.
-
-**Worked example** (3 log_ids for one logical log, `statement=""` to match everything):
-```
-Call 1: query_logs(log_ids="id-a,id-b,id-c", statement="", time_range="Last 1 Hour")
-  → 50 events, timestamps span 07:58:04–07:58:40 (NOT up to "now" — this is
-    the window's first page)
-  → max timestamp seen: 1787903920681 (07:58:40.681)
-
-Call 2: query_logs(log_ids="id-a,id-b,id-c", statement="",
-                    from_ms=1787903921681, to_ms=<end of original 1-hour window>)
-  → 50 more events, timestamps span 07:58:40–07:59:12
-  → max timestamp seen: 1787903952000
-
-Call 3: query_logs(log_ids="id-a,id-b,id-c", statement="",
-                    from_ms=1787903953000, to_ms=<end of original window>)
-  → 12 events, timestamps span 07:59:12–07:59:24 — fewer than ~50, so this
-    is genuinely the end of matching data in this window (or the point
-    where activity actually goes quiet — worth double-checking the next
-    time slice returns 0 before concluding "no more events" vs. "another
-    page follows")
-
-→ Accumulated 112 events total, sorted descending by timestamp — take
-  however many the user actually asked for from the top (most recent).
+list_logs(name_contains?, event_type?)  → find log ids by name, logset, product or event type
+inspect_log(log_id)                     → 10 newest events: learn the field names before writing where()
+query_logs(ids, 'where(...) groupby(#log) calculate(count) timeslice(1h)', time_range="Last 7 Days")
+                                        → where and when it matches (statistics, exact counts)
+query_logs(ids, 'where(...)', from_ms=<bucket start>, to_ms=<bucket end>, per_page=100)
+                                        → the events themselves, newest first
 ```
 
-**Aggregation (top-N by field, count-by-field, etc.)**: `groupby()`/`calculate()` LEQL statements reliably return `400 Bad Request` through `query_logs` — the backend aggregation path does not work through this tool. Do not retry these statements expecting a different result. Instead:
-1. Pull the raw events with the pagination loop above (`statement=""` or a `where(...)` filter, never `groupby`/`calculate`).
-2. Compute the aggregate client-side (e.g. count occurrences of `source_address` across the accumulated events with a short script).
-3. **Explicitly tell the user this is an approximation bounded by however many raw events were actually collected**, not an exact count over the entire source — phrase it as "of the N events I pulled, the top source IPs were..." rather than presenting it as a complete statistical answer.
+- **Statistics are exact and cheap**: `groupby()` / `calculate()` / `timeslice()` return counts over the whole window, not over a page of events. Use them for "how many", "top N", "which hosts", "when did it spike" — never page through raw events to count by hand. `groupby` returns the top 40 groups unless `limit(n)` raises it.
+- **Events come one page at a time**: `per_page` (default 50, max 500), newest first by default (`most_recent_first=False` for oldest first). When more exist, the result ends with the exact `query_logs(...)` call for the next page (same statement, `from_ms`/`to_ms`, `sequence_number`) — copy it. Fetch further pages only when the user actually needs more events; say how many you showed of how many pages.
+- **LEQL**: full cheat sheet in the `query_logs` tool description. `statement=""` matches every event; `where()` (empty parentheses) is invalid. `key=value` is much faster than regex. Don't include `from()`/`during()` — the window comes from `time_range` or `from_ms`/`to_ms`.
+- **Finding the right `log_ids`**: one logical source (e.g. "O365") is often split across several logs — pass them together. `list_logs(name_contains=...)` also matches logset and product names.
+- **"Still running"**: narrow the window or the logs, count first, or raise `max_wait_seconds`. A new call starts a new search, it does not resume the old one.
 
-**Finding the right `log_ids`**: a single logical log (e.g. "O365", "Gigatrans") is often split across multiple `log_ids` (duplicate instances/collectors) — pass all of them together in one `log_ids` list, or you will silently miss part of the activity. Prefer `list_logsets()` over manually scanning `list_logs()` when the task maps to a named functional grouping (e.g. "Firewall Activity", "Ingress Authentication") — it's the intended starting point for "give me everything relevant to X" rather than eyeballing a flat log list.
+**PRIVACY — same treatment as `get_alert_evidence`**: `inspect_log`, `query_logs` and `run_saved_query` return raw log content that can include real personal data (usernames, emails, source IPs, actions like password resets). Only fetch what's needed, extract relevant fields when presenting results instead of dumping every raw event, and never forward this output externally without the user's explicit instruction.
 
 ### Log Search — Saved Queries (SAFETY FLOW)
 
@@ -343,7 +305,8 @@ close_investigation(id, disposition) → normal preview/confirm flow
 ```
 get_alert_evidence(alert_id) → note the log_id/source implied by the evidence
 list_logs() → confirm the exact log_id to search
-query_logs(log_ids="<id>", statement="where(<relevant field>)", time_range="Last 7 Days")
+inspect_log(<id>) → field names; query_logs(log_ids="<id>", statement="where(<field>=<value>)", time_range="Last 7 Days")
+  (or the Rapid7 connector's mcp_log_search_* tools, if connected)
   → look for related activity around the same time/user/IP the alert flagged
 ```
 
@@ -413,12 +376,8 @@ If `get_investigations` returns zero results:
 3. Zero open investigations is a valid, good outcome — don't assume it's an error
 
 If `query_logs`/`run_saved_query` reports "still processing" after the internal poll window:
-1. This is unusual for typical queries — mention it to the user rather than silently retrying in a loop
+1. Narrow the window or the logs, or count first with groupby/calculate; mention it to the user rather than silently retrying in a loop
 2. Consider narrowing the time range or statement; a fresh call starts a new query, it does not resume the pending one
-
-If `query_logs` returns `400 Bad Request` on a `groupby()`/`calculate()` statement:
-1. This is expected — aggregation LEQL does not work through this tool (see "Pagination — getting more than 50 events" above)
-2. Do not retry the same aggregation statement. Switch to pulling raw events (`statement=""` or `where(...)`) and aggregate client-side instead
 
 If `create_saved_query` fails with a JSON mapping error:
 1. Check that at least one `log_id` is valid (from `list_logs`) and the LEQL `statement` is well-formed

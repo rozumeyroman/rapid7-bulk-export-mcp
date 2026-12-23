@@ -10,6 +10,8 @@ Author: rozumeyroman@gmail.com
 
 import json
 
+import pytest
+import requests
 import responses
 
 from src.insightidr_log_search_manager import (
@@ -18,6 +20,7 @@ from src.insightidr_log_search_manager import (
     list_logs,
     list_logsets,
     list_saved_queries,
+    next_page,
     query_logs,
     run_saved_query,
 )
@@ -99,45 +102,46 @@ class TestQueryLogs:
         assert len(responses.calls) == 3
 
     @responses.activate
-    def test_accumulates_events_across_chunks_newest_first(self):
-        # Each response is one chunk (observed size: 50), not the full
-        # result set — every chunk's events must be collected, not just
-        # the last one, and returned sorted newest-first.
-        poll_url = "https://eu.api.insight.rapid7.com/log_search/query/abc-123"
-        chunk1 = {
-            "id": "abc-123",
-            "events": [{"log_id": "l1", "timestamp": 100}],
-            "links": [{"rel": "self", "href": poll_url}],
-        }
-        chunk2 = {
-            "id": "abc-123",
-            "events": [{"log_id": "l1", "timestamp": 200}],
-            "links": [{"rel": "self", "href": poll_url}],
-        }
-        final = {"id": "abc-123", "events": [{"log_id": "l1", "timestamp": 300}]}
-        responses.add(responses.POST, f"{BASE}/query/logs", json=chunk1, status=202)
-        responses.add(responses.GET, poll_url, json=chunk2, status=202)
-        responses.add(responses.GET, poll_url, json=final, status=200)
+    def test_sends_page_size_order_and_sequence_number(self):
+        responses.add(responses.POST, f"{BASE}/query/logs", json={"events": []}, status=200)
 
-        result = query_logs(CONFIG, ["l1"], "where(user)", time_range="Today", poll_interval_seconds=0.01)
+        query_logs(CONFIG, ["l1"], "", from_ms=1, to_ms=2, per_page=900, sequence_number=77)
 
-        assert [e["timestamp"] for e in result["events"]] == [300, 200, 100]
+        params = responses.calls[0].request.params
+        assert params == {"per_page": "500", "most_recent_first": "true", "sequence_number": "77"}
 
     @responses.activate
-    def test_stops_accumulating_at_max_events(self):
-        poll_url = "https://eu.api.insight.rapid7.com/log_search/query/abc-123"
-        chunk = {
-            "id": "abc-123",
-            "events": [{"log_id": "l1", "timestamp": 1}, {"log_id": "l1", "timestamp": 2}],
-            "links": [{"rel": "self", "href": poll_url}],
-        }
-        responses.add(responses.POST, f"{BASE}/query/logs", json=chunk, status=202)
-        responses.add(responses.GET, poll_url, json=chunk, status=202)
+    def test_oldest_first_omits_most_recent_first(self):
+        responses.add(responses.POST, f"{BASE}/query/logs", json={"events": []}, status=200)
 
-        result = query_logs(CONFIG, ["l1"], "where(user)", time_range="Today", poll_interval_seconds=0.01, max_events=3)
+        query_logs(CONFIG, ["l1"], "", time_range="Today", most_recent_first=False)
 
-        assert len(result["events"]) == 3
-        assert len(responses.calls) == 2
+        assert "most_recent_first" not in responses.calls[0].request.params
+
+    @responses.activate
+    def test_statistic_query_is_resent_without_paging(self):
+        error = {"errorCode": 101009, "message": "Pagination is not supported with statistic queries"}
+        responses.add(responses.POST, f"{BASE}/query/logs", json=error, status=400)
+        responses.add(responses.POST, f"{BASE}/query/logs", json={"statistics": {"groups": []}}, status=200)
+
+        result = query_logs(CONFIG, ["l1"], "calculate(count)", time_range="Today")
+
+        assert result == {"statistics": {"groups": []}}
+        assert responses.calls[1].request.params == {"most_recent_first": "true"}
+
+    @responses.activate
+    def test_other_400_is_raised(self):
+        responses.add(responses.POST, f"{BASE}/query/logs", json={"errorCode": 101011}, status=400)
+
+        with pytest.raises(requests.HTTPError):
+            query_logs(CONFIG, ["l1"], "where()", time_range="Today")
+        assert len(responses.calls) == 1
+
+    def test_next_page_reads_next_link(self):
+        href = f"{BASE}/query/logs/l1?from=10&to=20&per_page=50&sequence_number=99&next_page=true"
+        assert next_page({"links": [{"rel": "Next", "href": href}]}) == {"from": 10, "to": 20, "sequence_number": 99}
+        assert next_page({"events": []}) is None
+        assert next_page({"links": [{"rel": "Next", "href": f"{BASE}/query/logs/l1?from=x"}]}) is None
 
     @responses.activate
     def test_gives_up_after_max_wait_without_events(self):

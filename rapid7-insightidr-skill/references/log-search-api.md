@@ -99,6 +99,28 @@ status is `200`, the result is final. See `_poll_until_ready` in
 `mcp_server.py` does this the same way `get_alert_evidence` handles its
 `data` field).
 
+**Paging (live, 2026-12-23)**: query params `per_page` (default 50, max
+500) and `most_recent_first=true` (default order is oldest first). A final
+response with more events carries `{"rel": "Next", "href":
+".../query/logs/<id>?from=..&to=..&per_page=..&sequence_number=..&next_page=true"}`.
+Re-POSTing the same body with `during: {from, to}` and the `sequence_number`
+param returns the same next page as GETting that href, filter intact; this
+server does the former (`next_page()` + `sequence_number`), so it never
+follows a URL from a response. Pending (`Self`) responses carry no events.
+
+**Statistics**: a `groupby`/`calculate`/`timeslice` statement returns
+`"statistics"` instead of `"events"`:
+```json
+{"from": 0, "to": 0, "granularity": 21600000, "type": "count",
+ "groups": [{"<group>": {"count": 120.0}}],
+ "groups_timeseries": [{"<group>": {"series": [{"count": 10.0}]}}],
+ "stats": {"global_timeseries": {"count": 6084462.0}},
+ "timeseries": {"global_timeseries": [{"count": 835573.0}]}}
+```
+Buckets are `granularity` ms wide from `from`. Paging params on such a query
+return `400 {"errorCode":101009,"message":"Invalid Query Request: Pagination
+is not supported with statistic queries"}`; this server resends without them.
+
 **`POST /query/saved_queries` body:**
 ```json
 {

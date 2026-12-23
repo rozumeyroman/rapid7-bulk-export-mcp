@@ -15,6 +15,12 @@
   builds a personal plugin zip with the login and host built in, plus the InsightVM and
   InsightIDR skills; users upload it in Claude Desktop and restart, with no config editing
   and no manual first login (`StrictHostKeyChecking=accept-new`).
+- **InsightIDR: log search reworked.** `query_logs` now returns `groupby`/`calculate`/`timeslice`
+  statistics (they were silently dropped), pages events with `per_page` (up to 500), newest first,
+  and ends a page with the exact call for the next one (`sequence_number`). Events print one compact
+  line each. `list_logs` shows event type, products and logsets and filters by name or type; new
+  `inspect_log` previews a log's 10 newest events. The skills now prefer the official Rapid7
+  Platform MCP connector for log search and fall back to these tools only when it is not connected.
 - **InsightIDR: investigation management tools** (Investigations v2). `set_investigation_status`
   (`INVESTIGATING`, `WAITING`, or reopen with `OPEN`), `set_investigation_priority`,
   `set_investigation_disposition`, `update_investigation` (rename / several fields in one PATCH),

@@ -70,6 +70,7 @@ READ_TOOLS = (
     "get_idr_entity",
     "get_idr_health_metrics",
     "list_logs",
+    "inspect_log",
     "list_logsets",
     "query_logs",
     "list_saved_queries",

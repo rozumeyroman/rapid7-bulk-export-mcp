@@ -98,8 +98,8 @@ As of this version, the skill covers three MCP tools:
 | `change_investigation_aisoc_clusters(investigation_id, cluster_rrns, action, confirm?)` | Link (`add`) or unlink (`remove`) AI SOC alert clusters — two-step confirm |
 | `search_idr_entities(entity_type, name?, ...)` / `get_idr_entity(entity_type, rrn)` | Users, assets, accounts, and local accounts InsightIDR knows about. User/account records are personal data. |
 | `get_idr_health_metrics(resource_types?, include_epm?, problems_only?)` | Health of agents, collectors, event sources, network sensors, and other collection components |
-| `list_logs()` / `list_logsets()` | Logs and named log groupings available for search |
-| `query_logs(log_ids, statement, time_range?, from_ms?, to_ms?)` | Run a LEQL query against raw log data. Contains real personal data; see the skill's privacy note. |
+| `list_logs(name_contains?, event_type?)` / `list_logsets()` / `inspect_log(log_id)` | Find logs (event type, products, logsets) and preview a log's 10 newest events |
+| `query_logs(log_ids, statement, time_range?, from_ms?, to_ms?, per_page?, most_recent_first?, sequence_number?)` | LEQL search: exact statistics for `groupby`/`calculate`, otherwise one page of events (up to 500) with the next-page call. Fallback when the Rapid7 Platform MCP connector is not connected. Contains real personal data; see the skill's privacy note. |
 | `list_saved_queries()` / `run_saved_query(saved_query_id)` | List/run saved LEQL queries |
 | `create_saved_query(name, log_ids, statement, ..., confirm?)` | Create a saved query — two-step confirm required |
 | `delete_saved_query(saved_query_id, confirm?)` | Delete a saved query — two-step confirm required |

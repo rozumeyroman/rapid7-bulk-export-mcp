@@ -44,6 +44,10 @@ Full command reference (versioning, packaging, release, Docker) is in `AGENTS.md
 
 `POST /query/logs` and `GET /query/saved_query/{id}` are asynchronous: a `202` response already contains `"events": []` — an empty list, not an absent key. Completion is signaled only by the disappearance of the `links` self-href, never by the presence of `"events"`. This is implemented in `_poll_until_ready()` in `insightidr_log_search_manager.py` and mirrored by the `_log_query_still_pending()` helper in `mcp_server.py`.
 
+Events are paged: `per_page` (default 50, max 500), and a `Next` link carries `from`/`to`/`sequence_number`; re-POSTing the same query with those returns the next page with the filter intact (`next_page()`). `groupby`/`calculate` results come in `"statistics"`, not `"events"`, and reject paging params with `400` errorCode `101009` — `_send_paged()` resends without them.
+
+The skills tell Claude to prefer the official Rapid7 Platform MCP connector (`mcp_log_search_*` tools) for log search and to use this server's log tools only as a fallback.
+
 LEQL gotcha: `statement=""` (empty string) matches every event with no filter. `statement="where()"` (empty parentheses) is invalid syntax and returns `400`.
 
 ### Two-step write safety

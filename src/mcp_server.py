@@ -82,6 +82,9 @@ from .insightidr_log_search_manager import (
     list_saved_queries as idr_list_saved_queries,
 )
 from .insightidr_log_search_manager import (
+    next_page as idr_log_next_page,
+)
+from .insightidr_log_search_manager import (
     query_logs as idr_query_logs,
 )
 from .insightidr_log_search_manager import (
@@ -3474,8 +3477,15 @@ def _log_query_still_pending(result: dict) -> bool:
     return any(link.get("rel", "").lower() == "self" for link in result.get("links", []))
 
 
+def _iso_ms(ms) -> str:
+    try:
+        return _dt.datetime.fromtimestamp(ms / 1000, tz=_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return str(ms)
+
+
 def _format_log_events(events: list) -> str:
-    """Format LEQL query results for display, parsing each event's JSON message body."""
+    """One compact line per event: time, log id, and the message as single-line JSON or raw text."""
     if not events:
         return "(no matching events)"
 
@@ -3484,14 +3494,79 @@ def _format_log_events(events: list) -> str:
         raw = ev.get("message")
         if isinstance(raw, str):
             try:
-                body = json.dumps(json.loads(raw), indent=2, ensure_ascii=False, default=str)
+                raw = json.loads(raw)
             except (TypeError, ValueError):
-                body = raw
-        else:
-            body = json.dumps(raw, indent=2, ensure_ascii=False, default=str) if raw else "(empty)"
-        lines.append(f"- log_id: {ev.get('log_id', '?')}  timestamp: {ev.get('timestamp', '?')}\n{body}")
+                pass
+        body = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False, separators=(",", ":"), default=str)
+        lines.append(f"{_iso_ms(ev.get('timestamp'))} [{ev.get('log_id', '?')}] {body}")
+    return "\n".join(lines)
 
-    return "\n\n".join(lines)
+
+def _format_log_statistics(stats: dict) -> str:
+    """Render the "statistics" of a groupby/calculate/timeslice LEQL query.
+
+    Shapes (live, 2026-12-23): groups is a list of {group: {function: value}};
+    timeseries.global_timeseries and groups_timeseries[].{group}.series are
+    lists of {function: value}, one per bucket of `granularity` ms from `from`.
+    """
+    start, step = stats.get("from"), stats.get("granularity")
+    lines = [f"Window: {_iso_ms(start)} → {_iso_ms(stats.get('to'))}"]
+
+    def value(d: dict) -> str:
+        def num(v):
+            return int(v) if isinstance(v, float) and v.is_integer() else round(v, 3) if isinstance(v, float) else v
+
+        return ", ".join(f"{k}={num(v)}" for k, v in d.items())
+
+    def series(points: list) -> list:
+        out = []
+        for i, p in enumerate(points):
+            t = _iso_ms(start + i * step) if isinstance(start, int) and isinstance(step, int) else f"#{i}"
+            out.append(f"    {t}  {value(p)}")
+        return out
+
+    groups = stats.get("groups") or []
+    if groups:
+        lines.append(f"Groups ({len(groups)}):")
+        for g in groups:
+            for name, val in g.items():
+                lines.append(f"  {name}: {value(val)}")
+        for g in stats.get("groups_timeseries") or []:
+            for name, val in g.items():
+                if val.get("series"):
+                    lines.append(f"  {name} by time:")
+                    lines += series(val["series"])
+    else:
+        total = (stats.get("stats") or {}).get("global_timeseries")
+        if total:
+            lines.append(f"Total: {value(total)}")
+        points = (stats.get("timeseries") or {}).get("global_timeseries") or []
+        if len(points) > 1:
+            lines.append(f"By time ({len(points)} buckets of {step // 1000 if isinstance(step, int) else '?'} s):")
+            lines += series(points)
+        if not total and not points:
+            lines.append("(no matching events)")
+    return "\n".join(lines)
+
+
+def _format_log_result(result: dict, next_call: str) -> str:
+    """Statistics or one page of events, plus how to fetch the next page."""
+    if _log_query_still_pending(result):
+        return (
+            "⏳ The search is still running after max_wait_seconds. Narrow the time window or the logs, "
+            "use a count first (calculate/groupby), or raise max_wait_seconds."
+        )
+    if "statistics" in result:
+        return _format_log_statistics(result["statistics"])
+    events = result.get("events", [])
+    out = f"{len(events)} event(s):\n{_format_log_events(events)}"
+    page = idr_log_next_page(result)
+    if page and next_call:
+        out += (
+            f"\n\nMore events: call {next_call}, from_ms={page['from']}, to_ms={page['to']}, "
+            f"sequence_number={page['sequence_number']})"
+        )
+    return out
 
 
 @mcp.tool(
@@ -3503,29 +3578,74 @@ def _format_log_events(events: list) -> str:
         openWorldHint=True,
     )
 )
-def list_logs() -> str:
-    """List all logs configured for this account, with their IDs.
+def list_logs(name_contains: Optional[str] = None, event_type: Optional[str] = None) -> str:
+    """List the organisation's logs with their IDs, event type, products and logsets.
 
-    Use this to find log IDs for query_logs, or to look up a log's name.
+    Call this first to find the log IDs query_logs needs: match the user's
+    wording against log, logset and product names and the event type (e.g.
+    FIREWALL, DNS, ACTIVE_DIRECTORY). Then use inspect_log to see a candidate
+    log's field names before writing a where().
 
-    Returns:
-        Formatted list of logs (id, name).
+    Args:
+        name_contains: Only logs whose name, logset or product contains this text (case-insensitive).
+        event_type: Only logs of this event type, e.g. "FIREWALL" (case-insensitive).
     """
     try:
-        config = load_config()
-        response = idr_list_logs(config)
-        logs = response.get("logs", [])
+        logs = idr_list_logs(load_config()).get("logs", [])
+        needle = (name_contains or "").strip().lower()
+        etype = (event_type or "").strip().lower()
 
-        if not logs:
-            return "No logs found."
-
-        lines = [f"Found {len(logs)} log(s):"]
+        lines = []
         for log in logs:
-            lines.append(f"- {log.get('name', '?')}  id: {log.get('id', '?')}")
-        return "\n".join(lines)
+            logsets = [s.get("name", "") for s in log.get("logsets_info") or []]
+            products = sorted(
+                {(s.get("product") or {}).get("display_name", "") for s in log.get("event_sources") or []} - {""}
+            )
+            haystack = " ".join([log.get("name", ""), *logsets, *products]).lower()
+            if needle and needle not in haystack:
+                continue
+            if etype and (log.get("event_type") or "").lower() != etype:
+                continue
+            kind = "/".join(x for x in (log.get("event_type"), log.get("event_subtype")) if x) or "-"
+            lines.append(
+                f"- {log.get('name', '?')}  id: {log.get('id', '?')}\n"
+                f"    type: {kind}  source: {log.get('source_type', '-')}"
+                f"  retention: {log.get('retention_period', '-')}\n"
+                f"    logsets: {', '.join(logsets) or '-'}  products: {', '.join(products) or '-'}"
+            )
+        if not lines:
+            return "No logs found." if not logs else f"No logs match the filter (of {len(logs)} logs)."
+        return f"Found {len(lines)} log(s):\n" + "\n".join(lines)
 
     except Exception as e:
         return f"✗ Error listing logs: {str(e)}"
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        title="Inspect Rapid7 InsightIDR Log",
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    )
+)
+def inspect_log(log_id: str) -> str:
+    """Show the 10 most recent events of one log from the last 24 hours.
+
+    Use it after list_logs to check a log is the right one and to see its
+    message format and field names before writing a where() for query_logs.
+    No events means nothing was logged in the last 24 hours. Same privacy
+    note as query_logs.
+
+    Args:
+        log_id: The log ID, from list_logs.
+    """
+    try:
+        result = idr_query_logs(load_config(), [log_id.strip()], "", time_range="Last 1 Day", per_page=10)
+        return _format_log_result(result, next_call="")
+    except Exception as e:
+        return f"✗ Error inspecting log: {str(e)}"
 
 
 @mcp.tool(
@@ -3576,16 +3696,37 @@ def query_logs(
     time_range: str = "Last 1 Day",
     from_ms: int = 0,
     to_ms: int = 0,
-    max_wait_seconds: float = 30.0,
-    max_events: int = 5000,
+    per_page: int = 50,
+    most_recent_first: bool = True,
+    sequence_number: Optional[int] = None,
+    max_wait_seconds: float = 60.0,
 ) -> str:
-    """Run a LEQL query against one or more logs and return matching events.
+    """Run a LEQL search over one or more logs: matching events, or counts and statistics.
 
-    The underlying API returns results in chunks (observed chunk size: 50)
-    behind a polling link — this tool follows every chunk automatically and
-    returns them newest-first, up to max_events or until max_wait_seconds
-    elapses, whichever comes first. Raise max_wait_seconds for a log with a
-    high event volume if the result looks truncated.
+    PREFER THE RAPID7 CONNECTOR: if the Rapid7 Platform MCP tools
+    (mcp_log_search_*) are available, use them instead; this tool is the
+    fallback when that connector is not connected.
+
+    Count before fetching events. Find where and when a condition matches
+    with statistics first, e.g. `where(...) groupby(#log) calculate(count)`
+    or `where(...) calculate(count) timeslice(1h)`, narrow the window to the
+    matching buckets, then fetch events with from_ms/to_ms. key=value
+    conditions are much faster than regex; anchor any regex. Use inspect_log
+    to learn a log's field names first.
+
+    LEQL, clauses in order (each optional):
+    - where(...): bare word or "quoted phrase" matches the raw message;
+      key=value, key!=value, key>500, /regex/i, key IN [a, b], key CONTAINS x,
+      key STARTS-WITH x, key=NOCASE(x), key=IP(10.0.0.0/8); AND, OR, NOT, ().
+    - groupby(key[, key2]): one row per value; #log groups by log. Top 40
+      groups unless limit() raises it.
+    - calculate(fn): count, bytes, sum:key, average:key, min:key, max:key,
+      unique:key, percentile(95):key.
+    - limit(n), sort(asc|desc), timeslice(n[s|m|h|d]).
+    An empty statement "" returns every event; "where()" is invalid (400).
+
+    Events come one page at a time (per_page, at most 500). When more exist the
+    result ends with the exact call for the next page. Statistics come whole.
 
     PRIVACY NOTE: Raw log events can contain personal data (usernames,
     emails, IP addresses, actions taken) — this is real organizational
@@ -3595,40 +3736,38 @@ def query_logs(
     an external system without the user's explicit instruction to do so.
 
     Args:
-        log_ids: One or more log IDs, comma-separated (from list_logs).
-        statement: A LEQL statement, e.g. "where(user)" or
-                   "where(result=FAILED) groupby(source_ip)".
+        log_ids: One or more log IDs, comma-separated (from list_logs). Fewer is faster.
+        statement: A LEQL statement (see above). Do not include from() or during().
         time_range: A relative window, e.g. "Last 1 Day", "Today", "Last 7
                     Days". Ignored if from_ms and to_ms are both set.
-        from_ms: Start of an explicit time window, Unix milliseconds.
-                 Use with to_ms instead of time_range for a precise range.
-        to_ms: End of an explicit time window, Unix milliseconds.
-        max_wait_seconds: How long to keep following chunk links before
-                           returning whatever's been collected so far.
-        max_events: Stop accumulating once this many events are collected.
-
-    Returns:
-        Matching log events, newest first. If the query is still producing
-        more chunks when max_wait_seconds/max_events is hit, the events
-        collected so far are still returned, with a note that more may be
-        available.
+        from_ms: Window start, Unix ms (UTC). Use with to_ms instead of time_range.
+        to_ms: Window end, Unix ms (UTC).
+        per_page: Events per page, 1-500. Ignored for groupby/calculate.
+        most_recent_first: Newest events first (default); False for oldest first.
+        sequence_number: Only for the next page, with the from_ms/to_ms the
+                         previous result gave.
+        max_wait_seconds: How long to wait for the search to finish.
     """
     try:
-        config = load_config()
         ids = [i.strip() for i in log_ids.split(",") if i.strip()]
         if not ids:
             return "✗ log_ids must contain at least one log ID."
-
-        kwargs = {"time_range": time_range} if not (from_ms and to_ms) else {"from_ms": from_ms, "to_ms": to_ms}
+        window = {"time_range": time_range} if not (from_ms and to_ms) else {"from_ms": from_ms, "to_ms": to_ms}
         result = idr_query_logs(
-            config, ids, statement, max_wait_seconds=max_wait_seconds, max_events=max_events, **kwargs
+            load_config(),
+            ids,
+            statement,
+            per_page=per_page,
+            most_recent_first=most_recent_first,
+            sequence_number=sequence_number,
+            max_wait_seconds=max_wait_seconds,
+            **window,
         )
-
-        events = result.get("events", [])
-        header = f"Found {len(events)} matching event(s)"
-        if _log_query_still_pending(result):
-            header += " (query still has more chunks — raise max_wait_seconds/max_events for more)"
-        return f"{header}:\n\n{_format_log_events(events)}"
+        next_call = (
+            f'query_logs(log_ids="{",".join(ids)}", statement={json.dumps(statement)}, per_page={per_page}, '
+            f"most_recent_first={most_recent_first}"
+        )
+        return _format_log_result(result, next_call)
 
     except Exception as e:
         return f"✗ Error querying logs: {str(e)}"
@@ -3680,34 +3819,26 @@ def list_saved_queries() -> str:
         openWorldHint=True,
     )
 )
-def run_saved_query(saved_query_id: str, max_wait_seconds: float = 30.0, max_events: int = 5000) -> str:
-    """Run a previously saved LEQL query and return matching events.
-
-    Follows every result chunk automatically (see query_logs) and returns
-    events newest-first, up to max_events or max_wait_seconds.
+def run_saved_query(saved_query_id: str, per_page: int = 50, max_wait_seconds: float = 60.0) -> str:
+    """Run a previously saved LEQL query: one page of events, or its statistics.
 
     PRIVACY NOTE: same as query_logs — raw log events can contain real
     personal data. Handle accordingly.
 
     Args:
         saved_query_id: The saved query's ID (from list_saved_queries).
-        max_wait_seconds: How long to keep following chunk links before
-                           returning whatever's been collected so far.
-        max_events: Stop accumulating once this many events are collected.
-
-    Returns:
-        Matching log events, newest first, with a note if more chunks
-        remain beyond max_wait_seconds/max_events.
+        per_page: Events per page, 1-500. For more, run the query's
+                  statement with query_logs, which pages.
+        max_wait_seconds: How long to wait for the search to finish.
     """
     try:
-        config = load_config()
-        result = idr_run_saved_query(config, saved_query_id, max_wait_seconds=max_wait_seconds, max_events=max_events)
-
-        events = result.get("events", [])
-        header = f"Found {len(events)} matching event(s)"
-        if _log_query_still_pending(result):
-            header += " (query still has more chunks — raise max_wait_seconds/max_events for more)"
-        return f"{header}:\n\n{_format_log_events(events)}"
+        result = idr_run_saved_query(
+            load_config(), saved_query_id, per_page=per_page, max_wait_seconds=max_wait_seconds
+        )
+        out = _format_log_result(result, next_call="")
+        if idr_log_next_page(result):
+            out += "\n\nMore events exist: run the statement with query_logs to page through them."
+        return out
 
     except Exception as e:
         return f"✗ Error running saved query: {str(e)}"
