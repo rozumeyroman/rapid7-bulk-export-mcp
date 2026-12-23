@@ -16,7 +16,9 @@ from src.duckdb_loader import DEFAULT_QUERY_TIMEOUT_SECONDS, VulnerabilityDataba
 # A query with no table dependency that runs long enough to blow a sub-second
 # timeout: a self-join over range() forces a large intermediate the engine must
 # grind through, and range() needs no external access so it works under lockdown.
-_SLOW_QUERY = "SELECT COUNT(*) FROM range(1000000) t1, range(1000) t2 WHERE t1.range % 7 = t2.range % 7"
+# Must run well past the 0.2 s test timeout on any machine: the 1M x 1k version
+# finished in ~0.25 s on Apple Silicon, so the timeout test raced the query.
+_SLOW_QUERY = "SELECT COUNT(*) FROM range(10000000) t1, range(1000) t2 WHERE t1.range % 7 = t2.range % 7"
 
 
 @pytest.fixture

@@ -15,11 +15,12 @@ separate status tool.
 """
 
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
 
 from src import mcp_server
+from src.duckdb_loader import utc_now
 from src.export_tracker import ExportTracker
 
 
@@ -687,7 +688,7 @@ class TestFreshnessAnnotation:
     def test_note_present_and_worded_after_a_load(self, monkeypatch, hosted):
         """Serving a published artifact, a recent load produces a data-age note."""
         fake_db = FakeDB()
-        fake_db.load_metadata = {"vulnerabilities": datetime.now() - timedelta(minutes=5)}
+        fake_db.load_metadata = {"vulnerabilities": utc_now() - timedelta(minutes=5)}
         monkeypatch.setattr(mcp_server, "db", fake_db)
 
         result = mcp_server.query_rapid7("SELECT 1")
@@ -701,7 +702,7 @@ class TestFreshnessAnnotation:
         monkeypatch.delenv("ARTIFACT_BLOB_ACCOUNT_URL", raising=False)
         monkeypatch.delenv("ARTIFACT_BLOB_CONTAINER", raising=False)
         fake_db = FakeDB()
-        fake_db.load_metadata = {"vulnerabilities": datetime.now() - timedelta(minutes=5)}
+        fake_db.load_metadata = {"vulnerabilities": utc_now() - timedelta(minutes=5)}
         monkeypatch.setattr(mcp_server, "db", fake_db)
 
         result = mcp_server.query_rapid7("SELECT 1")
