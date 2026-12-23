@@ -251,6 +251,19 @@ class TestCreateTool:
         assert kwargs["priority"] == "HIGH"
         assert kwargs["alert_cluster_rrns"] is None
 
+    def test_clusters_all_linked_unwraps_investigation(self, monkeypatch):
+        monkeypatch.setattr(mcp_server, "idr_create_investigation", _Recorder({"investigation": INVESTIGATION}))
+        out = mcp_server.create_investigation("Hunt", alert_cluster_rrns=["c1"], confirm=True)
+        assert out.startswith("✓ Investigation created with 1 cluster(s) linked.")
+        assert "Suspicious Authentication" in out
+
+    def test_clusters_partial_207_reports_skipped(self, monkeypatch):
+        response = {"investigation": INVESTIGATION, "metadata": {"c2": "rrn:other-investigation"}}
+        monkeypatch.setattr(mcp_server, "idr_create_investigation", _Recorder(response))
+        out = mcp_server.create_investigation("Hunt", alert_cluster_rrns=["c1", "c2"], confirm=True)
+        assert out.startswith("⚠️ Investigation created, but some clusters were NOT linked")
+        assert "rrn:other-investigation" in out and "Suspicious Authentication" in out
+
     def test_forbidden_mentions_user_key(self, monkeypatch):
         response = requests.Response()
         response.status_code = 403

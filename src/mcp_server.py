@@ -3399,7 +3399,16 @@ def create_investigation(
     try:
         config = load_config()
         result = idr_create_investigation(config, title, alert_cluster_rrns=clusters or None, **fields)
-        return f"✓ Investigation created.\n\n{_investigation_state(result)}"
+        if not clusters:
+            return f"✓ Investigation created.\n\n{_investigation_state(result)}"
+        # The aisoc-clusters endpoint wraps the investigation; metadata lists skipped clusters (207).
+        created = _investigation_state(result.get("investigation") or {})
+        if result.get("metadata"):
+            return (
+                f"⚠️ Investigation created, but some clusters were NOT linked: they belong to other "
+                f"investigations.\n\n{created}\n\nAPI conflict details:\n{json.dumps(result['metadata'], indent=2)}"
+            )
+        return f"✓ Investigation created with {len(clusters)} cluster(s) linked.\n\n{created}"
     except Exception as e:
         hint = ""
         if _http_status(e) in (401, 403):
