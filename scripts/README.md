@@ -26,7 +26,7 @@ or adding/changing any InsightIDR endpoint, parameter, or enum — run
 `rapid7-insightidr-skill/references/investigations-api-v2.json` is current
 before using it (or your own memory of it) as the source of truth for the
 change. This codebase already shipped one real bug (`status` vs `statuses`
-as a query param — see `WHATS_NEW_INSIGHTIDR.md`) that a spec check would
+as a query param, silently ignored by the API) that a spec check would
 have caught; don't rely on a stale local copy or a remembered assumption
 when the authoritative spec is one command away.
 

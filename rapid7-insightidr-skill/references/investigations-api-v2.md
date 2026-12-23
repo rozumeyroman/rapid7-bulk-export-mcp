@@ -19,8 +19,8 @@ previous copy (2026-08-27): added the three AISOC-cluster operations and
 **A caught bug**: `listInvestigations`'s status filter query param is
 **`statuses`** (plural), not `status`. Sending `status=` is silently ignored
 by the API (no error — it just returns unfiltered results). This actually
-happened in this codebase; see `src/insightidr_manager.py::list_investigations`
-and the fix noted in `WHATS_NEW_INSIGHTIDR.md`. Treat this as a general
+happened in this codebase; see `src/insightidr_manager.py::list_investigations`.
+Treat this as a general
 lesson: **verify query param names against this spec, don't assume from a
 "reasonable" guess** — a silently-ignored filter fails without any error to
 notice.
@@ -110,7 +110,6 @@ deliberately uses the per-ID `setStatus` endpoint instead, so closing always
 targets one explicit, already-reviewed investigation. Do not propose using
 `bulk_close` as a shortcut for closing several investigations the user has
 reviewed — loop `close_investigation` (with its confirm flow) per ID instead.
-See `WHATS_NEW_INSIGHTIDR.md` (Phase 1 entry) for the original reasoning.
 
 ## `updateInvestigation` (PATCH)
 

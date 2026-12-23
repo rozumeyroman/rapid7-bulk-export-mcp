@@ -17,7 +17,7 @@ and `X-Api-Key` auth as everything else.
 | GET | `/idr/v1/comments` | `listComments` | `list_comments` | Requires `target` query param |
 | POST | `/idr/v1/comments` | `createComment` | `create_comment` | Body: `{target, body, attachments?}` |
 | GET | `/idr/v1/comments/{rrn}` | `getComment` | — not implemented | Fetch a single comment by its own rrn |
-| DELETE | `/idr/v1/comments/{rrn}` | `deleteComment` | — not implemented (deliberately, this iteration — see WHATS_NEW_INSIGHTIDR.md) | |
+| DELETE | `/idr/v1/comments/{rrn}` | `deleteComment` | — not implemented (deliberately) | |
 | PUT | `/idr/v1/comments/{rrn}/{visibility}` | `updateComment` | — not implemented | `visibility` path param: `INTERNAL` or `PUBLIC` |
 
 ## `listComments` query parameters
