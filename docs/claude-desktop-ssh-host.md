@@ -35,6 +35,20 @@ Windows enable the `ssh-agent` service first.)
 Send the single line from `id_ed25519.pub` to your administrator. Never send the
 file without `.pub` — that is the private key.
 
+The line has three parts separated by spaces:
+
+```
+ssh-ed25519  AAAAC3NzaC1lZDI1NTE5AAAAI...  alice@PC
+   type               key                  comment
+```
+
+Only the **type** and the **key** matter, and neither may change by a single
+character. The **comment** is a free-text label that SSH never checks: replace it
+with anything (ASCII is easiest to read on the server) or drop it. On Windows with a
+non-ASCII account name it can look garbled, e.g. `azuread\Р†РІР°РЅ@PC-NAME`;
+that is harmless, but replacing it with something like `alice@PC-NAME` keeps the
+server's key list readable. The key's fingerprint does not change either way.
+
 ## 2. Connect once and check access
 
 ```bash
@@ -50,8 +64,16 @@ rapid7-mcp: OK, user <login>, from <your ip>
 
 ## 3. Add the server to Claude Desktop
 
-Open Claude Desktop → Settings → Developer → **Edit Config** and add an entry under
-`mcpServers` (keep any existing servers; separate entries with commas).
+Open Claude Desktop → Settings → Developer → **Edit Config** and make a backup copy
+of `claude_desktop_config.json`. Where the entry goes depends on what the file
+already holds:
+
+- **Empty or just `{}`** — replace the whole content with the block below.
+- **Other settings but no `"mcpServers"`** — the usual case, since Claude Desktop
+  writes its own large `"preferences"` block. Leave that alone and add `"mcpServers"`
+  at the **end of the file** (example after the blocks below).
+- **`"mcpServers"` already present** — add `"rapid7-remote": {...}` inside it,
+  separated from the other servers by a comma. Do not add a second `"mcpServers"`.
 
 **Windows** (backslashes doubled in JSON):
 
@@ -80,6 +102,46 @@ Open Claude Desktop → Settings → Developer → **Edit Config** and add an en
 ```
 
 No remote command is needed: the server starts the MCP launcher for your key.
+
+**Adding to the end of an existing file.** If the file ends like this:
+
+```json
+        "version": 0
+      }
+    }
+  }
+}
+```
+
+put a **comma** after the second-to-last `}` and insert `"mcpServers"` before the
+last `}` (Windows shown; on macOS use the macOS `command`):
+
+```json
+        "version": 0
+      }
+    }
+  },
+  "mcpServers": {
+    "rapid7-remote": {
+      "command": "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
+      "args": ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "<login>@<host>"]
+    }
+  }
+}
+```
+
+**Check the file is valid JSON** before restarting — one missing or extra comma and
+Claude Desktop loads no servers at all:
+
+```powershell
+# Windows (PowerShell): no red error means the JSON is valid
+Get-Content "$env:APPDATA\Claude\claude_desktop_config.json" -Raw | ConvertFrom-Json
+```
+
+```bash
+# macOS
+python3 -m json.tool ~/Library/Application\ Support/Claude/claude_desktop_config.json >/dev/null && echo OK
+```
 
 **Claude Code** instead of Claude Desktop:
 
