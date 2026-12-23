@@ -5,7 +5,7 @@ Your administrator runs the server on a Linux host (setup:
 SSH, so nothing is installed on your computer except an SSH key, and you need no
 Rapid7 API key of your own. Every tool call is logged on the host with your login.
 
-Works with Claude Desktop and Claude Code. It does not work with claude.ai in a
+Works with Claude Desktop (as a plugin or a config entry) and Claude Code. It does not work with claude.ai in a
 browser or the mobile apps: they cannot start a local SSH process.
 
 Placeholders: `<login>` is the account name your administrator gives you,
@@ -49,20 +49,31 @@ non-ASCII account name it can look garbled, e.g. `azuread\Р†РІР°РЅ@PC-N
 that is harmless, but replacing it with something like `alice@PC-NAME` keeps the
 server's key list readable. The key's fingerprint does not change either way.
 
-## 2. Connect once and check access
+## 2. Install the plugin (recommended)
+
+Your administrator sends you a personal plugin zip, `rapid7-remote-plugin-<login>.zip`,
+with your login and the server address built in. It also installs the InsightVM and
+InsightIDR skills.
+
+1. In Claude Desktop, upload the zip as a plugin.
+2. **Restart Claude Desktop:** quit it completely (tray or menu bar icon → Quit;
+   closing the window is not enough) and start it again. The plugin's server starts
+   only after the restart.
+3. Open a **new** chat and try it (see step 4).
+
+There is nothing to fill in and no first manual login: the plugin accepts the
+server's host key on the first connection and refuses it if it later changes.
+
+Optional check from a terminal, which also confirms your key works:
 
 ```bash
 ssh <login>@<host> check
+# rapid7-mcp: OK, user <login>, from <your ip>
 ```
 
-Answer `yes` to the host-key question. This step is required: Claude Desktop runs
-SSH non-interactively and cannot answer it. Expected output:
+## 3. Alternative: add the server to the config by hand
 
-```
-rapid7-mcp: OK, user <login>, from <your ip>
-```
-
-## 3. Add the server to Claude Desktop
+Use this when you cannot upload plugins, or for Claude Code.
 
 Open Claude Desktop → Settings → Developer → **Edit Config** and make a backup copy
 of `claude_desktop_config.json`. Where the entry goes depends on what the file
@@ -82,7 +93,7 @@ already holds:
   "mcpServers": {
     "rapid7-remote": {
       "command": "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
-      "args": ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "<login>@<host>"]
+      "args": ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=30", "<login>@<host>"]
     }
   }
 }
@@ -95,7 +106,7 @@ already holds:
   "mcpServers": {
     "rapid7-remote": {
       "command": "/usr/bin/ssh",
-      "args": ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "<login>@<host>"]
+      "args": ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=30", "<login>@<host>"]
     }
   }
 }
@@ -124,7 +135,7 @@ last `}` (Windows shown; on macOS use the macOS `command`):
   "mcpServers": {
     "rapid7-remote": {
       "command": "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
-      "args": ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "<login>@<host>"]
+      "args": ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=30", "<login>@<host>"]
     }
   }
 }
@@ -143,16 +154,17 @@ Get-Content "$env:APPDATA\Claude\claude_desktop_config.json" -Raw | ConvertFrom-
 python3 -m json.tool ~/Library/Application\ Support/Claude/claude_desktop_config.json >/dev/null && echo OK
 ```
 
+After saving, **restart Claude Desktop** the same way as in step 2.
+
 **Claude Code** instead of Claude Desktop:
 
 ```bash
 claude mcp add rapid7-remote -s user -- ssh -T -o BatchMode=yes -o ServerAliveInterval=30 <login>@<host>
 ```
 
-## 4. Restart and try it
+## 4. Try it
 
-Quit Claude Desktop completely (tray or menu bar icon → Quit; closing the window is
-not enough) and open it again. `rapid7-remote` appears in the tools list. Try:
+`rapid7-remote` appears in the tools list of a new chat. Try:
 
 - "Show open InsightIDR investigations from the last 7 days"
 - "Show statistics of the loaded Rapid7 vulnerability data"
@@ -162,9 +174,10 @@ not enough) and open it again. `rapid7-remote` appears in the tools list. Try:
 | Symptom | Fix |
 |---|---|
 | Password prompt or `Permission denied (publickey)` | Compare your key's fingerprint (`ssh-keygen -lf <path to id_ed25519.pub>`) with the one the administrator saw. Make sure the key has no passphrase, or that ssh-agent holds it. |
-| `Host key verification failed` | Step 2 was skipped: run `ssh <login>@<host> check` and answer `yes`. |
+| `Host key verification failed` | The server's host key changed since your first connection. Ask the administrator before accepting the new key; then remove the old entry with `ssh-keygen -R <host>`. |
 | `sudo: a password is required` | Your account is not in the `rapid7-mcp` group: ask the administrator to re-run `rapid7-mcp-adduser`. |
 | Windows: key not found (non-ASCII user folder) | Copy the key to e.g. `C:\keys\` and add `"-i", "C:\\keys\\id_ed25519"` to `args`. |
-| `rapid7-remote` missing in Claude Desktop | Invalid JSON or Claude Desktop not fully restarted. Logs: `%APPDATA%\Claude\logs\mcp-server-rapid7-remote.log` (Windows), `~/Library/Logs/Claude/mcp-server-rapid7-remote.log` (macOS). |
+| Plugin installed but no Rapid7 tools | Claude Desktop was not fully restarted after the upload, or the chat was opened before the restart: quit it from the tray or menu bar, start it, open a new chat. |
+| `rapid7-remote` missing in Claude Desktop (manual config) | Invalid JSON or Claude Desktop not fully restarted. Logs: `%APPDATA%\Claude\logs\mcp-server-rapid7-remote.log` (Windows), `~/Library/Logs/Claude/mcp-server-rapid7-remote.log` (macOS). |
 | Rapid7 401/403 errors | The shared key is invalid or revoked: tell the administrator. |
 | Timeout | You are not on the host's network: check VPN. |

@@ -11,6 +11,10 @@
   container over stdio and logs every tool call with the user and source IP to journald.
   Users get no shell and no Docker access, and the shared Rapid7 key stays root-only. User
   guide for macOS and Windows: `docs/claude-desktop-ssh-host.md`.
+- **Claude plugin for the SSH host** (`deploy/ssh-host/plugin/`). `build.sh <host> <login>`
+  builds a personal plugin zip with the login and host built in, plus the InsightVM and
+  InsightIDR skills; users upload it in Claude Desktop and restart, with no config editing
+  and no manual first login (`StrictHostKeyChecking=accept-new`).
 - **InsightIDR: time window and ordering for `get_investigations`.** New `start_time`,
   `end_time` and `sort` parameters. Without `start_time` the API only returns the last
   28 days, sorted by priority; the tool docstring and skill now say so. `sort` is validated

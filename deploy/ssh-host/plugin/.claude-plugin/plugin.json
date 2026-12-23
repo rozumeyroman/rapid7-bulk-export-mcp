@@ -1,0 +1,27 @@
+{
+  "name": "rapid7-remote",
+  "displayName": "Rapid7 (team server over SSH)",
+  "version": "1.0.0",
+  "description": "Rapid7 InsightVM and InsightIDR tools from a shared MCP server on a Linux host, reached over SSH, plus the analysis and investigation skills.",
+  "author": {
+    "name": "rapid7-bulk-export-mcp contributors",
+    "url": "https://github.com/rozumeyroman/rapid7-bulk-export-mcp"
+  },
+  "homepage": "https://github.com/rozumeyroman/rapid7-bulk-export-mcp/tree/main/deploy/ssh-host",
+  "repository": "https://github.com/rozumeyroman/rapid7-bulk-export-mcp",
+  "license": "MIT",
+  "keywords": ["rapid7", "insightvm", "insightidr", "vulnerability", "siem", "ssh"],
+  "icon": "./.claude-plugin/icon.png",
+  "userConfig": {
+    "login": {
+      "type": "string",
+      "title": "Login",
+      "description": "Your account on the MCP host, as given by your administrator."
+    },
+    "host": {
+      "type": "string",
+      "title": "Server address",
+      "description": "Address of the MCP host (IP or DNS name)."
+    }
+  }
+}

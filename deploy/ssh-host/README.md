@@ -98,9 +98,31 @@ sudo rapid7-mcp-adduser <login> 'ssh-ed25519 AAAA... comment'
 
 The helper creates the account, adds it to `rapid7-mcp`, writes a single restricted
 line to `authorized_keys` and prints the key fingerprint to confirm with the person.
+Only the key type and key matter: the comment at the end of the line is free text,
+so replace one that is garbled (non-ASCII Windows account names) with plain ASCII.
 
-For the administrator's own Claude Desktop, use the unrestricted account and name
-the launcher explicitly, so admin calls are logged too:
+Then build the person's **Claude plugin** and send it to them (run on any machine
+with this repository checked out):
+
+```bash
+deploy/ssh-host/plugin/build.sh <host> <login>
+# -> deploy/ssh-host/plugin/rapid7-remote-plugin-<login>.zip
+```
+
+The zip has their login and the host built in, so there is nothing to fill in:
+Claude Desktop does not prompt for plugin options on upload. It also installs the
+InsightVM and InsightIDR skills. The person uploads it as a plugin and restarts
+Claude Desktop; see [docs/claude-desktop-ssh-host.md](../../docs/claude-desktop-ssh-host.md).
+The plugin's SSH options accept the host key on first connection
+(`StrictHostKeyChecking=accept-new`), so no manual first login is needed.
+
+`build.sh <host>` without a login builds a generic plugin with `login` and `host`
+options, for clients that prompt for them (Claude Code's `/plugin`).
+
+The plugin does not work for the administrator's unrestricted account: without the
+forced command, `ssh` would open a shell. For the administrator's own Claude Desktop,
+add the server to the config by hand and name the launcher explicitly, so admin
+calls are logged too:
 
 ```json
 "args": ["-T", "-o", "BatchMode=yes", "<admin>@<host>", "sudo -n /usr/local/sbin/rapid7-mcp-launch"]
